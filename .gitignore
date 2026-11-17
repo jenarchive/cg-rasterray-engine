@@ -1,0 +1,32 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Build
+build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+
+# Compiled files
+*.o
+*.a
+*.dylib
+*.so
+*.out
+
+# IDE
+.vscode/
+.idea/
+
+# Rendered frames
+saved-frames/*
+!saved-frames/.gitkeep
+output/frames/*
+
+# Temporary files
+*.log
+*.tmp
