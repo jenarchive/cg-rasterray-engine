@@ -1,8 +1,11 @@
 #include "Renderer.h"
 #include "RedNoiseRenderer.h"
 #include "ColourSpectrumRenderer.h"
+#include "OBJLoader.h"
 #include <fstream>
 #include <vector>
+#include <iostream>
+#include <exception>
 
 // Define globals for WIDTH and HEIGHT of the window (can be accessed from any renderer)
 extern const int WIDTH = 320;
@@ -35,6 +38,13 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
 }
 
 int main(int argc, char *argv[]) {
+	try {
+		triangles = loadOBJ("bunny/bunny.obj");
+	} catch (const std::exception &error) {
+		std::cerr << error.what() << std::endl;
+		return 1;
+	}
+
 	SDL_Event event;
 	while (true) {
 		// We MUST poll for events - otherwise the window will freeze !
