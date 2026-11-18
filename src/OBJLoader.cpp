@@ -4,24 +4,37 @@
 #include <sstream>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_map>
+#include <algorithm>
+#include <cmath>
 
 namespace {
 
+std::string getDirectory(const std::string &filename) {
+    size_t position = filename.find_last_of("/\\");
+
+    if (position == std::string::npos) {
+        return "";
+    }
+
+    return filename.substr(0, position + 1);
+}
+
 int parseVertexIndex(const std::string &token, int vertexCount) {
-    const size_t slash = token.find('/');
-    const std::string indexText = token.substr(0, slash);
+    size_t slash = token.find('/');
+    std::string indexText = token.substr(0, slash);
 
     if (indexText.empty()) {
         throw std::runtime_error("Missing vertex index: " + token);
     }
 
-    const int index = std::stoi(indexText);
+    int index = std::stoi(indexText);
 
     if (index == 0) {
         throw std::runtime_error("OBJ vertex indices cannot be zero");
     }
 
-    const int resolved = index > 0
+    int resolved = index > 0
         ? index - 1
         : vertexCount + index;
 
@@ -32,7 +45,70 @@ int parseVertexIndex(const std::string &token, int vertexCount) {
     return resolved;
 }
 
-} // namespace
+int toColourComponent(float value) {
+    value = std::max(0.0f, std::min(1.0f, value));
+    return static_cast<int>(std::round(value * 255.0f));
+}
+
+std::unordered_map<std::string, Colour> loadMTL(
+    const std::string &filename
+) {
+    std::unordered_map<std::string, Colour> materials;
+
+    std::ifstream file(filename);
+
+    if (!file.is_open()) {
+        throw std::runtime_error("Unable to open MTL file: " + filename);
+    }
+
+    std::string line;
+    std::string currentMaterial;
+
+    while (std::getline(file, line)) {
+        std::istringstream stream(line);
+        std::string prefix;
+
+        if (!(stream >> prefix)) {
+            continue;
+        }
+
+        if (prefix == "newmtl") {
+            stream >> currentMaterial;
+
+            if (currentMaterial.empty()) {
+                throw std::runtime_error("Invalid material name");
+            }
+
+            materials[currentMaterial] = Colour(
+                currentMaterial, 220, 220, 220
+            );
+        }
+
+        else if (prefix == "Kd" && !currentMaterial.empty()) {
+            float r, g, b;
+
+            if (!(stream >> r >> g >> b)) {
+                throw std::runtime_error(
+                    "Invalid diffuse colour in: " + filename
+                );
+            }
+
+            materials[currentMaterial] = Colour(
+                currentMaterial,
+                toColourComponent(r),
+                toColourComponent(g),
+                toColourComponent(b)
+            );
+        }
+    }
+
+    std::cout << "Loaded MTL: " << filename << std::endl;
+    std::cout << "Materials: " << materials.size() << std::endl;
+
+    return materials;
+}
+
+}
 
 std::vector<ModelTriangle> loadOBJ(const std::string &filename) {
     std::ifstream file(filename);
@@ -44,9 +120,14 @@ std::vector<ModelTriangle> loadOBJ(const std::string &filename) {
     std::vector<glm::vec3> vertices;
     std::vector<ModelTriangle> triangles;
 
-    const Colour defaultColour("default", 220, 220, 220);
+    std::unordered_map<std::string, Colour> materials;
 
+    Colour defaultColour("default", 220, 220, 220);
+    Colour currentColour = defaultColour;
+
+    std::string directory = getDirectory(filename);
     std::string line;
+
     size_t lineNumber = 0;
 
     while (std::getline(file, line)) {
@@ -59,16 +140,55 @@ std::vector<ModelTriangle> loadOBJ(const std::string &filename) {
             continue;
         }
 
-        if (prefix == "#") {
+        if (prefix[0] == '#') {
             continue;
         }
 
-        if (prefix == "v") {
+        if (prefix == "mtllib") {
+            std::string materialFile;
+
+            while (stream >> materialFile) {
+                if (materialFile[0] == '#') {
+                    break;
+                }
+
+                auto loadedMaterials = loadMTL(
+                    directory + materialFile
+                );
+
+                materials.insert(
+                    loadedMaterials.begin(),
+                    loadedMaterials.end()
+                );
+            }
+        }
+
+        else if (prefix == "usemtl") {
+            std::string materialName;
+            stream >> materialName;
+
+            auto it = materials.find(materialName);
+
+            if (it != materials.end()) {
+                currentColour = it->second;
+            }
+            else {
+                std::cerr
+                    << "Warning: Unknown material: "
+                    << materialName
+                    << std::endl;
+
+                currentColour = defaultColour;
+            }
+        }
+
+        else if (prefix == "v") {
             float x, y, z;
 
             if (!(stream >> x >> y >> z)) {
                 throw std::runtime_error(
-                    "Invalid vertex at line " + std::to_string(lineNumber)
+                    "Invalid vertex at line " +
+                    std::to_string(lineNumber)
                 );
             }
 
@@ -85,13 +205,17 @@ std::vector<ModelTriangle> loadOBJ(const std::string &filename) {
                 }
 
                 faceIndices.push_back(
-                    parseVertexIndex(token, static_cast<int>(vertices.size()))
+                    parseVertexIndex(
+                        token,
+                        static_cast<int>(vertices.size())
+                    )
                 );
             }
 
             if (faceIndices.size() < 3) {
                 throw std::runtime_error(
-                    "Invalid face at line " + std::to_string(lineNumber)
+                    "Invalid face at line " +
+                    std::to_string(lineNumber)
                 );
             }
 
@@ -100,7 +224,12 @@ std::vector<ModelTriangle> loadOBJ(const std::string &filename) {
                 const glm::vec3 &v1 = vertices[faceIndices[i]];
                 const glm::vec3 &v2 = vertices[faceIndices[i + 1]];
 
-                triangles.emplace_back(v0, v1, v2, defaultColour);
+                triangles.emplace_back(
+                    v0,
+                    v1,
+                    v2,
+                    currentColour
+                );
             }
         }
     }

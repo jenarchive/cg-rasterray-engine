@@ -7,6 +7,9 @@ EXECUTABLE := $(BUILD_DIR)$(MAIN_FILENAME)
 
 # File lists
 OWN_SOURCE_FILES := $(wildcard $(SRC_DIR)*.cpp)
+# Make splits prerequisites on spaces, so "WireframeRenderer 2.cpp" becomes a
+# missing target named src/WireframeRenderer. Keep only real source paths.
+OWN_SOURCE_FILES := $(filter $(SRC_DIR)%.cpp,$(OWN_SOURCE_FILES))
 OWN_OBJECT_FILES := $(patsubst $(SRC_DIR)%.cpp, $(BUILD_DIR)%.o, $(OWN_SOURCE_FILES))
 # Remove the MAIN_OBJECT_FILE from the list (to prevent the linker from trying to link it twice in the final build)
 OWN_OBJECT_FILES := $(filter-out $(MAIN_OBJECT_FILE), $(OWN_OBJECT_FILES))

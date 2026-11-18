@@ -21,6 +21,7 @@ DrawingWindow::DrawingWindow(int w, int h) : width(w), height(h), pixelBuffer(w 
 	int PIXELFORMAT = SDL_PIXELFORMAT_ARGB8888;
 	texture = SDL_CreateTexture(renderer, PIXELFORMAT, SDL_TEXTUREACCESS_STATIC, width, height);
 	if (!texture) printMessageAndQuit("Could not allocate texture: ", SDL_GetError());
+	SDL_StopTextInput();
 }
 
 void DrawingWindow::renderFrame() {
