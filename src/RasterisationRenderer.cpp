@@ -7,18 +7,99 @@
 
 extern glm::vec3 cameraPosition;
 extern glm::mat3 cameraOrientation;
+extern glm::vec3 lightPosition;
 
 namespace {
 
-uint32_t packColour(const Colour &colour) {
-    int red = std::max(0, std::min(255, colour.red));
-    int green = std::max(0, std::min(255, colour.green));
-    int blue = std::max(0, std::min(255, colour.blue));
+uint32_t packChannels(int red, int green, int blue) {
+    red = std::max(0, std::min(255, red));
+    green = std::max(0, std::min(255, green));
+    blue = std::max(0, std::min(255, blue));
 
     return (255u << 24) |
            (static_cast<uint32_t>(red) << 16) |
            (static_cast<uint32_t>(green) << 8) |
            static_cast<uint32_t>(blue);
+}
+
+uint32_t shadeColour(const Colour &colour, float brightness) {
+    brightness = std::max(0.0f, std::min(1.0f, brightness));
+    return packChannels(
+        static_cast<int>(std::round(colour.red * brightness)),
+        static_cast<int>(std::round(colour.green * brightness)),
+        static_cast<int>(std::round(colour.blue * brightness))
+    );
+}
+
+bool rayMeetsBounds(
+    const glm::vec3 &origin,
+    const glm::vec3 &direction,
+    const glm::vec3 &minimum,
+    const glm::vec3 &maximum,
+    float maximumDistance
+) {
+    float nearest = 0.0f;
+    float farthest = maximumDistance;
+
+    for (int axis = 0; axis < 3; ++axis) {
+        if (std::abs(direction[axis]) < 0.000001f) {
+            if (origin[axis] < minimum[axis] || origin[axis] > maximum[axis]) {
+                return false;
+            }
+            continue;
+        }
+
+        float enter = (minimum[axis] - origin[axis]) / direction[axis];
+        float exit = (maximum[axis] - origin[axis]) / direction[axis];
+
+        if (enter > exit) {
+            std::swap(enter, exit);
+        }
+
+        nearest = std::max(nearest, enter);
+        farthest = std::min(farthest, exit);
+
+        if (nearest > farthest) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool rayMeetsTriangle(
+    const glm::vec3 &origin,
+    const glm::vec3 &direction,
+    const ModelTriangle &triangle,
+    float maximumDistance
+) {
+    const float epsilon = 0.000001f;
+    const glm::vec3 edge1 = triangle.vertices[1] - triangle.vertices[0];
+    const glm::vec3 edge2 = triangle.vertices[2] - triangle.vertices[0];
+    const glm::vec3 p = glm::cross(direction, edge2);
+    const float determinant = glm::dot(edge1, p);
+
+    if (std::abs(determinant) < epsilon) {
+        return false;
+    }
+
+    const float inverseDeterminant = 1.0f / determinant;
+    const glm::vec3 offset = origin - triangle.vertices[0];
+    const float u = glm::dot(offset, p) * inverseDeterminant;
+
+    if (u < 0.0f || u > 1.0f) {
+        return false;
+    }
+
+    const glm::vec3 q = glm::cross(offset, edge1);
+    const float v = glm::dot(direction, q) * inverseDeterminant;
+
+    if (v < 0.0f || u + v > 1.0f) {
+        return false;
+    }
+
+    const float distance = glm::dot(edge2, q) * inverseDeterminant;
+    return distance > 0.001f && distance < maximumDistance;
 }
 
 bool isProjected(const CanvasPoint &point) {
@@ -54,12 +135,78 @@ CanvasPoint RasterisationRenderer::projectVertex(
     return CanvasPoint(x, y, depth);
 }
 
+bool RasterisationRenderer::surfaceIsLit(
+    const glm::vec3 &point,
+    const glm::vec3 &normal,
+    size_t triangleIndex
+) const {
+    const glm::vec3 toLight = lightPosition - point;
+    const float distance = glm::length(toLight);
+
+    if (distance < 0.0001f) {
+        return true;
+    }
+
+    const glm::vec3 direction = toLight / distance;
+    const glm::vec3 origin = point + normal * 0.002f;
+
+    for (size_t index = 0; index < triangles.size(); ++index) {
+        if (index == triangleIndex) {
+            continue;
+        }
+
+        if (!rayMeetsBounds(
+                origin,
+                direction,
+                boundsMin[index],
+                boundsMax[index],
+                distance)) {
+            continue;
+        }
+
+        if (rayMeetsTriangle(origin, direction, triangles[index], distance)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+float RasterisationRenderer::brightnessAt(
+    const glm::vec3 &point,
+    const glm::vec3 &normal,
+    size_t triangleIndex
+) const {
+    const float ambient = 0.18f;
+    const glm::vec3 toLight = lightPosition - point;
+    const float distance = glm::length(toLight);
+
+    if (distance < 0.0001f) {
+        return 1.0f;
+    }
+
+    const glm::vec3 direction = toLight / distance;
+    const float incidence = std::max(0.0f, glm::dot(normal, direction));
+
+    if (incidence <= 0.0f || !surfaceIsLit(point, normal, triangleIndex)) {
+        return ambient;
+    }
+
+    const float proximity = 8.0f / (distance * distance);
+    return std::min(1.0f, ambient + incidence * proximity);
+}
+
 void RasterisationRenderer::drawFilledTriangle(
     DrawingWindow &window,
     const CanvasPoint &p0,
     const CanvasPoint &p1,
     const CanvasPoint &p2,
-    uint32_t colour
+    const glm::vec3 &v0,
+    const glm::vec3 &v1,
+    const glm::vec3 &v2,
+    const glm::vec3 &normal,
+    const Colour &colour,
+    size_t triangleIndex
 ) {
     float signedArea =
         (p1.x - p0.x) * (p2.y - p0.y) -
@@ -121,10 +268,19 @@ void RasterisationRenderer::drawFilledTriangle(
 
             if (depth < depthBuffer[index]) {
                 depthBuffer[index] = depth;
+                glm::vec3 worldPoint = (
+                    weight0 * v0 / p0.depth +
+                    weight1 * v1 / p1.depth +
+                    weight2 * v2 / p2.depth
+                ) / inverseDepth;
+
                 window.setPixelColour(
                     static_cast<size_t>(x),
                     static_cast<size_t>(y),
-                    colour
+                    shadeColour(
+                        colour,
+                        brightnessAt(worldPoint, normal, triangleIndex)
+                    )
                 );
             }
         }
@@ -132,6 +288,23 @@ void RasterisationRenderer::drawFilledTriangle(
 }
 
 void RasterisationRenderer::draw(DrawingWindow &window) {
+    if (boundsMin.size() != triangles.size()) {
+        boundsMin.resize(triangles.size());
+        boundsMax.resize(triangles.size());
+
+        for (size_t index = 0; index < triangles.size(); ++index) {
+            const ModelTriangle &triangle = triangles[index];
+            boundsMin[index] = glm::min(
+                triangle.vertices[0],
+                glm::min(triangle.vertices[1], triangle.vertices[2])
+            ) - glm::vec3(0.001f);
+            boundsMax[index] = glm::max(
+                triangle.vertices[0],
+                glm::max(triangle.vertices[1], triangle.vertices[2])
+            ) + glm::vec3(0.001f);
+        }
+    }
+
     window.clearPixels();
     depthBuffer.assign(
         window.width * window.height,
@@ -152,7 +325,12 @@ void RasterisationRenderer::draw(DrawingWindow &window) {
             p0,
             p1,
             p2,
-            packColour(triangle.colour)
+            triangle.vertices[0],
+            triangle.vertices[1],
+            triangle.vertices[2],
+            triangle.normal,
+            triangle.colour,
+            static_cast<size_t>(&triangle - triangles.data())
         );
     }
 }

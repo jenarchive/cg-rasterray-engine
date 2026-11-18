@@ -21,7 +21,7 @@ std::vector<Colour> palette;
 
 glm::vec3 cameraPosition(0.0f, 0.0f, 4.0f);
 glm::mat3 cameraOrientation(1.0f);
-glm::vec3 lightPosition(0.0f, 0.8f, 0.0f);
+glm::vec3 lightPosition(1.7f, 2.5f, 2.5f);
 
 DrawingWindow window = DrawingWindow(WIDTH, HEIGHT);
 
@@ -230,9 +230,52 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
     }
 }
 
+void addFloor() {
+    const float floorY = -1.2f;
+    const Colour floorColour("floor", 170, 170, 170);
+    const glm::vec3 a(-1.4f, floorY, -0.5f);
+    const glm::vec3 b(-1.4f, floorY, 2.7f);
+    const glm::vec3 c(2.8f, floorY, -0.5f);
+    const glm::vec3 d(2.8f, floorY, 2.7f);
+
+    triangles.emplace_back(a, b, d, floorColour);
+    triangles.emplace_back(a, d, c, floorColour);
+}
+
+void addSphere() {
+    const float scale = 0.35f;
+    const glm::vec3 sphereCentre(0.0f, 1.5f, 1.0f);
+    const glm::vec3 placed(-0.55f, -0.85f, 1.05f);
+    const std::vector<ModelTriangle> sphere = loadOBJ("sphere/sphere.obj");
+
+    for (ModelTriangle triangle : sphere) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            triangle.vertices[vertex] =
+                (triangle.vertices[vertex] - sphereCentre) * scale + placed;
+        }
+        triangles.push_back(triangle);
+    }
+}
+
+void computeFaceNormals() {
+    for (ModelTriangle &triangle : triangles) {
+        const glm::vec3 edge1 = triangle.vertices[1] - triangle.vertices[0];
+        const glm::vec3 edge2 = triangle.vertices[2] - triangle.vertices[0];
+        const glm::vec3 normal = glm::cross(edge1, edge2);
+        const float length = glm::length(normal);
+
+        triangle.normal = length < 0.000001f
+            ? glm::vec3(0.0f, 1.0f, 0.0f)
+            : normal / length;
+    }
+}
+
 int main(int argc, char *argv[]) {
     try {
         triangles = loadOBJ("bunny/bunny.obj");
+        addSphere();
+        addFloor();
+        computeFaceNormals();
     }
     catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
