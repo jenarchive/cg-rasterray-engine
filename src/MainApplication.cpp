@@ -5,7 +5,10 @@
 #include "RasterisationRenderer.h"
 #include "OBJLoader.h"
 
+#include <array>
 #include <fstream>
+#include <map>
+#include <tuple>
 #include <vector>
 #include <iostream>
 #include <exception>
@@ -17,6 +20,7 @@ extern const int WIDTH = 320;
 extern const int HEIGHT = 240;
 
 std::vector<ModelTriangle> triangles;
+std::vector<std::array<glm::vec3, 3>> vertexNormals;
 std::vector<Colour> palette;
 
 glm::vec3 cameraPosition(0.0f, 0.0f, 4.0f);
@@ -31,21 +35,22 @@ ColourSpectrumRenderer colourSpectrum = ColourSpectrumRenderer();
 WireframeRenderer wireframe = WireframeRenderer(triangles);
 
 RasterisationRenderer rasterisation =
-    RasterisationRenderer(triangles);
+    RasterisationRenderer(triangles, vertexNormals);
 
 Renderer* currentRenderer = &rasterisation;
 
 bool savingFrames = false;
 bool lookAtEnabled = false;
+bool animationEnabled = true;
+
+glm::vec3 orbitCentre(0.35f, -0.35f, 1.05f);
 
 int frameCounter = 0;
 
 const float cameraMoveSpeed = 0.1f;
 const float cameraRotationSpeed = 0.05f;
 
-void updateLookAt() {
-    glm::vec3 target(0.0f, 0.0f, 0.0f);
-
+void lookAtPoint(const glm::vec3 &target) {
     glm::vec3 direction = target - cameraPosition;
 
     if (glm::length(direction) < 0.0001f) {
@@ -75,7 +80,16 @@ void updateLookAt() {
     );
 }
 
+void updateLookAt() {
+    lookAtPoint(glm::vec3(0.0f, 0.0f, 0.0f));
+}
+
+void stopAnimation() {
+    animationEnabled = false;
+}
+
 void moveCamera(const glm::vec3 &direction) {
+    stopAnimation();
     cameraPosition += direction * cameraMoveSpeed;
 
     if (lookAtEnabled) {
@@ -84,6 +98,7 @@ void moveCamera(const glm::vec3 &direction) {
 }
 
 void rotateCamera(float angle, const glm::vec3 &axis, bool local) {
+    stopAnimation();
     glm::mat3 previousOrientation = cameraOrientation;
     glm::mat4 rotation = glm::rotate(
         glm::mat4(1.0f),
@@ -109,6 +124,7 @@ void rotateCamera(float angle, const glm::vec3 &axis, bool local) {
 }
 
 void orbitCamera(float angle) {
+    stopAnimation();
     glm::mat4 rotation = glm::rotate(
         glm::mat4(1.0f),
         angle,
@@ -203,6 +219,7 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
             orbitCamera(-cameraRotationSpeed);
         }
         else if (key == SDLK_l) {
+            stopAnimation();
             lookAtEnabled = !lookAtEnabled;
 
             if (lookAtEnabled) {
@@ -270,12 +287,69 @@ void computeFaceNormals() {
     }
 }
 
+std::tuple<int, int, int> positionKey(const glm::vec3 &vertex) {
+    return std::make_tuple(
+        static_cast<int>(std::round(vertex.x * 1000.0f)),
+        static_cast<int>(std::round(vertex.y * 1000.0f)),
+        static_cast<int>(std::round(vertex.z * 1000.0f))
+    );
+}
+
+void computeVertexNormals() {
+    computeFaceNormals();
+
+    std::map<std::tuple<int, int, int>, glm::vec3> summedNormals;
+
+    for (const ModelTriangle &triangle : triangles) {
+        if (triangle.colour.name == "floor") {
+            continue;
+        }
+
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            summedNormals[positionKey(triangle.vertices[vertex])] +=
+                triangle.normal;
+        }
+    }
+
+    vertexNormals.resize(triangles.size());
+
+    for (size_t index = 0; index < triangles.size(); ++index) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            if (triangles[index].colour.name == "floor") {
+                vertexNormals[index][vertex] = triangles[index].normal;
+                continue;
+            }
+
+            const glm::vec3 sum = summedNormals[
+                positionKey(triangles[index].vertices[vertex])
+            ];
+            const float length = glm::length(sum);
+            vertexNormals[index][vertex] = length < 0.000001f
+                ? triangles[index].normal
+                : sum / length;
+        }
+    }
+}
+
+void advanceDemonstrationOrbit(float seconds) {
+    const glm::mat4 rotation = glm::rotate(
+        glm::mat4(1.0f),
+        0.45f * seconds,
+        glm::vec3(0.0f, 1.0f, 0.0f)
+    );
+    const glm::vec3 offset = cameraPosition - orbitCentre;
+
+    cameraPosition = orbitCentre + glm::vec3(rotation * glm::vec4(offset, 1.0f));
+    lookAtPoint(orbitCentre);
+}
+
 int main(int argc, char *argv[]) {
     try {
         triangles = loadOBJ("bunny/bunny.obj");
         addSphere();
         addFloor();
-        computeFaceNormals();
+        computeVertexNormals();
+        lookAtPoint(orbitCentre);
     }
     catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
@@ -284,9 +358,21 @@ int main(int argc, char *argv[]) {
 
     SDL_Event event;
     SDL_StopTextInput();
+    uint32_t previousTick = SDL_GetTicks();
 
     while (true) {
         SDL_StopTextInput();
+
+        const uint32_t now = SDL_GetTicks();
+        const float seconds = std::min(
+            0.05f,
+            static_cast<float>(now - previousTick) / 1000.0f
+        );
+        previousTick = now;
+
+        if (animationEnabled) {
+            advanceDemonstrationOrbit(seconds);
+        }
 
         for (int eventCount = 0;
              eventCount < 64 && SDL_PollEvent(&event);

@@ -22,15 +22,6 @@ uint32_t packChannels(int red, int green, int blue) {
            static_cast<uint32_t>(blue);
 }
 
-uint32_t shadeColour(const Colour &colour, float brightness) {
-    brightness = std::max(0.0f, std::min(1.0f, brightness));
-    return packChannels(
-        static_cast<int>(std::round(colour.red * brightness)),
-        static_cast<int>(std::round(colour.green * brightness)),
-        static_cast<int>(std::round(colour.blue * brightness))
-    );
-}
-
 bool rayMeetsBounds(
     const glm::vec3 &origin,
     const glm::vec3 &direction,
@@ -111,8 +102,9 @@ bool isProjected(const CanvasPoint &point) {
 }
 
 RasterisationRenderer::RasterisationRenderer(
-    const std::vector<ModelTriangle> &triangles
-) : triangles(triangles) {}
+    const std::vector<ModelTriangle> &triangles,
+    const std::vector<std::array<glm::vec3, 3>> &vertexNormals
+) : triangles(triangles), vertexNormals(vertexNormals) {}
 
 CanvasPoint RasterisationRenderer::projectVertex(
     const glm::vec3 &vertex
@@ -172,28 +164,48 @@ bool RasterisationRenderer::surfaceIsLit(
     return true;
 }
 
-float RasterisationRenderer::brightnessAt(
+uint32_t RasterisationRenderer::litColour(
     const glm::vec3 &point,
     const glm::vec3 &normal,
+    const Colour &colour,
     size_t triangleIndex
 ) const {
     const float ambient = 0.18f;
     const glm::vec3 toLight = lightPosition - point;
-    const float distance = glm::length(toLight);
+    const float lightDistance = glm::length(toLight);
+    float diffuse = ambient;
+    float specular = 0.0f;
 
-    if (distance < 0.0001f) {
-        return 1.0f;
+    if (lightDistance > 0.0001f) {
+        const glm::vec3 lightDirection = toLight / lightDistance;
+        const float incidence = std::max(0.0f, glm::dot(normal, lightDirection));
+        const bool lit = incidence > 0.0f &&
+            surfaceIsLit(point, normal, triangleIndex);
+
+        if (lit) {
+            diffuse = std::min(
+                1.0f,
+                ambient + incidence * (8.0f / (lightDistance * lightDistance))
+            );
+
+            const glm::vec3 toCamera = cameraPosition - point;
+
+            if (colour.name != "floor" && glm::length(toCamera) > 0.0001f) {
+                const glm::vec3 reflection = glm::reflect(-lightDirection, normal);
+                const float alignment = std::max(
+                    0.0f,
+                    glm::dot(glm::normalize(toCamera), reflection)
+                );
+                specular = std::pow(alignment, 48.0f) * 0.95f;
+            }
+        }
     }
 
-    const glm::vec3 direction = toLight / distance;
-    const float incidence = std::max(0.0f, glm::dot(normal, direction));
-
-    if (incidence <= 0.0f || !surfaceIsLit(point, normal, triangleIndex)) {
-        return ambient;
-    }
-
-    const float proximity = 8.0f / (distance * distance);
-    return std::min(1.0f, ambient + incidence * proximity);
+    return packChannels(
+        static_cast<int>(std::round(colour.red * diffuse + 255.0f * specular)),
+        static_cast<int>(std::round(colour.green * diffuse + 255.0f * specular)),
+        static_cast<int>(std::round(colour.blue * diffuse + 255.0f * specular))
+    );
 }
 
 void RasterisationRenderer::drawFilledTriangle(
@@ -201,12 +213,14 @@ void RasterisationRenderer::drawFilledTriangle(
     const CanvasPoint &p0,
     const CanvasPoint &p1,
     const CanvasPoint &p2,
-    const glm::vec3 &v0,
-    const glm::vec3 &v1,
-    const glm::vec3 &v2,
-    const glm::vec3 &normal,
-    const Colour &colour,
-    size_t triangleIndex
+        const glm::vec3 &v0,
+        const glm::vec3 &v1,
+        const glm::vec3 &v2,
+        const glm::vec3 &n0,
+        const glm::vec3 &n1,
+        const glm::vec3 &n2,
+        const Colour &colour,
+        size_t triangleIndex
 ) {
     float signedArea =
         (p1.x - p0.x) * (p2.y - p0.y) -
@@ -273,14 +287,21 @@ void RasterisationRenderer::drawFilledTriangle(
                     weight1 * v1 / p1.depth +
                     weight2 * v2 / p2.depth
                 ) / inverseDepth;
+                glm::vec3 normal = (
+                    weight0 * n0 / p0.depth +
+                    weight1 * n1 / p1.depth +
+                    weight2 * n2 / p2.depth
+                ) / inverseDepth;
+                const float normalLength = glm::length(normal);
+
+                if (normalLength > 0.0001f) {
+                    normal /= normalLength;
+                }
 
                 window.setPixelColour(
                     static_cast<size_t>(x),
                     static_cast<size_t>(y),
-                    shadeColour(
-                        colour,
-                        brightnessAt(worldPoint, normal, triangleIndex)
-                    )
+                    litColour(worldPoint, normal, colour, triangleIndex)
                 );
             }
         }
@@ -320,6 +341,17 @@ void RasterisationRenderer::draw(DrawingWindow &window) {
             continue;
         }
 
+        const size_t triangleIndex =
+            static_cast<size_t>(&triangle - triangles.data());
+        const std::array<glm::vec3, 3> normals =
+            triangleIndex < vertexNormals.size()
+                ? vertexNormals[triangleIndex]
+                : std::array<glm::vec3, 3>{
+                    triangle.normal,
+                    triangle.normal,
+                    triangle.normal
+                };
+
         drawFilledTriangle(
             window,
             p0,
@@ -328,9 +360,11 @@ void RasterisationRenderer::draw(DrawingWindow &window) {
             triangle.vertices[0],
             triangle.vertices[1],
             triangle.vertices[2],
-            triangle.normal,
+            normals[0],
+            normals[1],
+            normals[2],
             triangle.colour,
-            static_cast<size_t>(&triangle - triangles.data())
+            triangleIndex
         );
     }
 }

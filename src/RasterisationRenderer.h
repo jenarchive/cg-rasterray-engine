@@ -2,17 +2,22 @@
 
 #include "Renderer.h"
 #include <CanvasPoint.h>
+#include <array>
 #include <vector>
 #include <cstdint>
 
 class RasterisationRenderer : public Renderer {
 public:
-    explicit RasterisationRenderer(const std::vector<ModelTriangle> &triangles);
+    RasterisationRenderer(
+        const std::vector<ModelTriangle> &triangles,
+        const std::vector<std::array<glm::vec3, 3>> &vertexNormals
+    );
 
     void draw(DrawingWindow &window) override;
 
 private:
     const std::vector<ModelTriangle> &triangles;
+    const std::vector<std::array<glm::vec3, 3>> &vertexNormals;
     std::vector<float> depthBuffer;
     std::vector<glm::vec3> boundsMin;
     std::vector<glm::vec3> boundsMax;
@@ -25,9 +30,10 @@ private:
         size_t triangleIndex
     ) const;
 
-    float brightnessAt(
+    uint32_t litColour(
         const glm::vec3 &point,
         const glm::vec3 &normal,
+        const Colour &colour,
         size_t triangleIndex
     ) const;
 
@@ -39,7 +45,9 @@ private:
         const glm::vec3 &v0,
         const glm::vec3 &v1,
         const glm::vec3 &v2,
-        const glm::vec3 &normal,
+        const glm::vec3 &n0,
+        const glm::vec3 &n1,
+        const glm::vec3 &n2,
         const Colour &colour,
         size_t triangleIndex
     );
