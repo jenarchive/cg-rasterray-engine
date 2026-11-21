@@ -4,6 +4,7 @@
 #include "WireframeRenderer.h"
 #include "RasterisationRenderer.h"
 #include "OBJLoader.h"
+#include <TextureMap.h>
 
 #include <array>
 #include <fstream>
@@ -21,6 +22,8 @@ extern const int HEIGHT = 240;
 
 std::vector<ModelTriangle> triangles;
 std::vector<std::array<glm::vec3, 3>> vertexNormals;
+std::vector<int> triangleTextureIds;
+std::vector<TextureMap> sceneTextures;
 std::vector<Colour> palette;
 
 glm::vec3 cameraPosition(0.0f, 0.0f, 4.0f);
@@ -34,8 +37,12 @@ ColourSpectrumRenderer colourSpectrum = ColourSpectrumRenderer();
 
 WireframeRenderer wireframe = WireframeRenderer(triangles);
 
-RasterisationRenderer rasterisation =
-    RasterisationRenderer(triangles, vertexNormals);
+RasterisationRenderer rasterisation = RasterisationRenderer(
+    triangles,
+    vertexNormals,
+    triangleTextureIds,
+    sceneTextures
+);
 
 Renderer* currentRenderer = &rasterisation;
 
@@ -257,21 +264,92 @@ void addFloor() {
 
     triangles.emplace_back(a, b, d, floorColour);
     triangles.emplace_back(a, d, c, floorColour);
+    triangleTextureIds.push_back(-1);
+    triangleTextureIds.push_back(-1);
+}
+
+void appendObject(LoadedObject object) {
+    const int textureBase = static_cast<int>(sceneTextures.size());
+
+    for (const TextureMap &texture : object.textures) {
+        sceneTextures.push_back(texture);
+    }
+
+    for (ModelTriangle &triangle : object.triangles) {
+        triangles.push_back(triangle);
+    }
+
+    for (int textureId : object.textureIds) {
+        triangleTextureIds.push_back(
+            textureId < 0 ? -1 : textureId + textureBase
+        );
+    }
+}
+
+void addLogo() {
+    LoadedObject logo = loadObject("hackspace/logo.obj");
+
+    if (logo.triangles.empty()) {
+        return;
+    }
+
+    glm::vec3 minimum = logo.triangles[0].vertices[0];
+    glm::vec3 maximum = minimum;
+
+    for (const ModelTriangle &triangle : logo.triangles) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            minimum = glm::min(minimum, triangle.vertices[vertex]);
+            maximum = glm::max(maximum, triangle.vertices[vertex]);
+        }
+    }
+
+    const float scale = 0.0036f;
+    const glm::vec3 centre = (minimum + maximum) * 0.5f;
+    const glm::mat3 turn = glm::mat3(glm::rotate(
+        glm::mat4(1.0f),
+        -0.45f,
+        glm::vec3(0.0f, 1.0f, 0.0f)
+    ));
+    const glm::vec3 placed(
+        2.15f,
+        -1.2f + (maximum.y - minimum.y) * scale * 0.5f,
+        1.15f
+    );
+
+    for (ModelTriangle &triangle : logo.triangles) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            triangle.vertices[vertex] =
+                turn * ((triangle.vertices[vertex] - centre) * scale) + placed;
+        }
+
+        const glm::vec3 normal = glm::cross(
+            triangle.vertices[1] - triangle.vertices[0],
+            triangle.vertices[2] - triangle.vertices[0]
+        );
+
+        if (normal.z < 0.0f) {
+            std::swap(triangle.vertices[1], triangle.vertices[2]);
+            std::swap(triangle.texturePoints[1], triangle.texturePoints[2]);
+        }
+    }
+
+    appendObject(std::move(logo));
 }
 
 void addSphere() {
     const float scale = 0.35f;
     const glm::vec3 sphereCentre(0.0f, 1.5f, 1.0f);
     const glm::vec3 placed(-0.55f, -0.85f, 1.05f);
-    const std::vector<ModelTriangle> sphere = loadOBJ("sphere/sphere.obj");
+    LoadedObject sphere = loadObject("sphere/sphere.obj");
 
-    for (ModelTriangle triangle : sphere) {
+    for (ModelTriangle &triangle : sphere.triangles) {
         for (int vertex = 0; vertex < 3; ++vertex) {
             triangle.vertices[vertex] =
                 (triangle.vertices[vertex] - sphereCentre) * scale + placed;
         }
-        triangles.push_back(triangle);
     }
+
+    appendObject(std::move(sphere));
 }
 
 void computeFaceNormals() {
@@ -345,8 +423,9 @@ void advanceDemonstrationOrbit(float seconds) {
 
 int main(int argc, char *argv[]) {
     try {
-        triangles = loadOBJ("bunny/bunny.obj");
+        appendObject(loadObject("bunny/bunny.obj"));
         addSphere();
+        addLogo();
         addFloor();
         computeVertexNormals();
         lookAtPoint(orbitCentre);

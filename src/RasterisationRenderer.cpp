@@ -103,8 +103,13 @@ bool isProjected(const CanvasPoint &point) {
 
 RasterisationRenderer::RasterisationRenderer(
     const std::vector<ModelTriangle> &triangles,
-    const std::vector<std::array<glm::vec3, 3>> &vertexNormals
-) : triangles(triangles), vertexNormals(vertexNormals) {}
+    const std::vector<std::array<glm::vec3, 3>> &vertexNormals,
+    const std::vector<int> &textureIds,
+    const std::vector<TextureMap> &textures
+) : triangles(triangles),
+    vertexNormals(vertexNormals),
+    textureIds(textureIds),
+    textures(textures) {}
 
 CanvasPoint RasterisationRenderer::projectVertex(
     const glm::vec3 &vertex
@@ -130,9 +135,10 @@ CanvasPoint RasterisationRenderer::projectVertex(
 bool RasterisationRenderer::surfaceIsLit(
     const glm::vec3 &point,
     const glm::vec3 &normal,
-    size_t triangleIndex
+    size_t triangleIndex,
+    const glm::vec3 &lamp
 ) const {
-    const glm::vec3 toLight = lightPosition - point;
+    const glm::vec3 toLight = lamp - point;
     const float distance = glm::length(toLight);
 
     if (distance < 0.0001f) {
@@ -171,6 +177,13 @@ uint32_t RasterisationRenderer::litColour(
     size_t triangleIndex
 ) const {
     const float ambient = 0.18f;
+    const glm::vec3 samples[5] = {
+        lightPosition,
+        lightPosition + glm::vec3(0.35f, 0.0f, 0.0f),
+        lightPosition + glm::vec3(-0.35f, 0.0f, 0.0f),
+        lightPosition + glm::vec3(0.0f, 0.0f, 0.35f),
+        lightPosition + glm::vec3(0.0f, 0.0f, -0.35f)
+    };
     const glm::vec3 toLight = lightPosition - point;
     const float lightDistance = glm::length(toLight);
     float diffuse = ambient;
@@ -179,13 +192,24 @@ uint32_t RasterisationRenderer::litColour(
     if (lightDistance > 0.0001f) {
         const glm::vec3 lightDirection = toLight / lightDistance;
         const float incidence = std::max(0.0f, glm::dot(normal, lightDirection));
-        const bool lit = incidence > 0.0f &&
-            surfaceIsLit(point, normal, triangleIndex);
+        int litSamples = 0;
 
-        if (lit) {
+        for (const glm::vec3 &sample : samples) {
+            const glm::vec3 toSample = sample - point;
+
+            if (glm::dot(normal, toSample) > 0.0f &&
+                surfaceIsLit(point, normal, triangleIndex, sample)) {
+                litSamples++;
+            }
+        }
+
+        const float visibility = static_cast<float>(litSamples) / 5.0f;
+
+        if (visibility > 0.0f && incidence > 0.0f) {
             diffuse = std::min(
                 1.0f,
-                ambient + incidence * (8.0f / (lightDistance * lightDistance))
+                ambient + incidence * visibility *
+                    (8.0f / (lightDistance * lightDistance))
             );
 
             const glm::vec3 toCamera = cameraPosition - point;
@@ -196,7 +220,7 @@ uint32_t RasterisationRenderer::litColour(
                     0.0f,
                     glm::dot(glm::normalize(toCamera), reflection)
                 );
-                specular = std::pow(alignment, 48.0f) * 0.95f;
+                specular = std::pow(alignment, 48.0f) * 0.95f * visibility;
             }
         }
     }
@@ -219,6 +243,10 @@ void RasterisationRenderer::drawFilledTriangle(
         const glm::vec3 &n0,
         const glm::vec3 &n1,
         const glm::vec3 &n2,
+        const TexturePoint &t0,
+        const TexturePoint &t1,
+        const TexturePoint &t2,
+        int textureId,
         const Colour &colour,
         size_t triangleIndex
 ) {
@@ -298,10 +326,50 @@ void RasterisationRenderer::drawFilledTriangle(
                     normal /= normalLength;
                 }
 
+                Colour albedo = colour;
+
+                if (textureId >= 0 &&
+                    textureId < static_cast<int>(textures.size())) {
+                    const float u = (
+                        weight0 * t0.x / p0.depth +
+                        weight1 * t1.x / p1.depth +
+                        weight2 * t2.x / p2.depth
+                    ) / inverseDepth;
+                    const float v = (
+                        weight0 * t0.y / p0.depth +
+                        weight1 * t1.y / p1.depth +
+                        weight2 * t2.y / p2.depth
+                    ) / inverseDepth;
+                    const TextureMap &texture = textures[textureId];
+                    const int texX = std::max(
+                        0,
+                        std::min(
+                            static_cast<int>(texture.width) - 1,
+                            static_cast<int>(std::round(u * (texture.width - 1)))
+                        )
+                    );
+                    const int texY = std::max(
+                        0,
+                        std::min(
+                            static_cast<int>(texture.height) - 1,
+                            static_cast<int>(std::round(
+                                (1.0f - v) * (texture.height - 1)
+                            ))
+                        )
+                    );
+                    const uint32_t texel = texture.pixels[
+                        static_cast<size_t>(texY) * texture.width +
+                        static_cast<size_t>(texX)
+                    ];
+                    albedo.red = (texel >> 16) & 255;
+                    albedo.green = (texel >> 8) & 255;
+                    albedo.blue = texel & 255;
+                }
+
                 window.setPixelColour(
                     static_cast<size_t>(x),
                     static_cast<size_t>(y),
-                    litColour(worldPoint, normal, colour, triangleIndex)
+                    litColour(worldPoint, normal, albedo, triangleIndex)
                 );
             }
         }
@@ -363,6 +431,12 @@ void RasterisationRenderer::draw(DrawingWindow &window) {
             normals[0],
             normals[1],
             normals[2],
+            triangle.texturePoints[0],
+            triangle.texturePoints[1],
+            triangle.texturePoints[2],
+            triangleIndex < textureIds.size()
+                ? textureIds[triangleIndex]
+                : -1,
             triangle.colour,
             triangleIndex
         );
