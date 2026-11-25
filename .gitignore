@@ -2,9 +2,12 @@
 .DS_Store
 .AppleDouble
 .LSOverride
+._*
+__MACOSX/
 
 # Build
 build/
+build-cmake/
 cmake-build-*/
 CMakeFiles/
 CMakeCache.txt
@@ -17,6 +20,7 @@ compile_commands.json
 *.dylib
 *.so
 *.out
+*.d
 
 # IDE
 .vscode/
@@ -26,7 +30,11 @@ compile_commands.json
 saved-frames/*
 !saved-frames/.gitkeep
 output/frames/*
+!output/frames/.gitkeep
 
 # Temporary files
 *.log
 *.tmp
+*.bak
+*.swp
+*~
