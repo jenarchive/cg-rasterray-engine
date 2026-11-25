@@ -3,10 +3,13 @@
 #include "ColourSpectrumRenderer.h"
 #include "WireframeRenderer.h"
 #include "RasterisationRenderer.h"
+#include "RayTracingRenderer.h"
 #include "OBJLoader.h"
 #include <TextureMap.h>
 
+#include <algorithm>
 #include <array>
+#include <utility>
 #include <fstream>
 #include <map>
 #include <tuple>
@@ -29,6 +32,7 @@ std::vector<Colour> palette;
 glm::vec3 cameraPosition(0.0f, 0.0f, 4.0f);
 glm::mat3 cameraOrientation(1.0f);
 glm::vec3 lightPosition(1.7f, 2.5f, 2.5f);
+bool softShadows = true;
 
 DrawingWindow window = DrawingWindow(WIDTH, HEIGHT);
 
@@ -44,6 +48,13 @@ RasterisationRenderer rasterisation = RasterisationRenderer(
     sceneTextures
 );
 
+RayTracingRenderer rayTracer = RayTracingRenderer(
+    triangles,
+    vertexNormals,
+    triangleTextureIds,
+    sceneTextures
+);
+
 Renderer* currentRenderer = &rasterisation;
 
 bool savingFrames = false;
@@ -51,11 +62,12 @@ bool lookAtEnabled = false;
 bool animationEnabled = true;
 
 glm::vec3 orbitCentre(0.35f, -0.35f, 1.05f);
+float animationTime = 0.0f;
 
 int frameCounter = 0;
 
-const float cameraMoveSpeed = 0.1f;
-const float cameraRotationSpeed = 0.05f;
+const float cameraMoveSpeed = 3.2f;
+const float cameraRotationSpeed = 2.0f;
 
 void lookAtPoint(const glm::vec3 &target) {
     glm::vec3 direction = target - cameraPosition;
@@ -151,81 +163,96 @@ void orbitCamera(float angle) {
     }
 }
 
+bool applyHeldCamera(float seconds) {
+    const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+    const float distance = seconds;
+    const float angle = cameraRotationSpeed * seconds;
+    bool active = false;
+
+    if (keys[SDL_SCANCODE_LEFT]) {
+        moveCamera(cameraOrientation * glm::vec3(-distance, 0.0f, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_RIGHT]) {
+        moveCamera(cameraOrientation * glm::vec3(distance, 0.0f, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_UP]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, distance, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_DOWN]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, -distance, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_EQUALS] || keys[SDL_SCANCODE_KP_PLUS]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, 0.0f, -distance));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_MINUS] || keys[SDL_SCANCODE_KP_MINUS]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, 0.0f, distance));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_A]) {
+        lookAtEnabled = false;
+        rotateCamera(angle, glm::vec3(0.0f, 1.0f, 0.0f), false);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_D]) {
+        lookAtEnabled = false;
+        rotateCamera(-angle, glm::vec3(0.0f, 1.0f, 0.0f), false);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_W]) {
+        lookAtEnabled = false;
+        rotateCamera(angle, glm::vec3(1.0f, 0.0f, 0.0f), true);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_S] &&
+        (keys[SDL_SCANCODE_LSHIFT] ||
+         keys[SDL_SCANCODE_RSHIFT])) {
+        lookAtEnabled = false;
+        rotateCamera(-angle, glm::vec3(1.0f, 0.0f, 0.0f), true);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_COMMA]) {
+        orbitCamera(angle);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_PERIOD]) {
+        orbitCamera(-angle);
+        active = true;
+    }
+
+    return active;
+}
+
+void selectRayTracingMode(RayShadeMode mode) {
+    rayTracer.shadeMode = mode;
+    currentRenderer = &rayTracer;
+
+    const char *name = mode == RayShadeMode::Flat ? "Flat Shading" :
+        mode == RayShadeMode::Gouraud ? "Gouraud Shading" : "Phong Shading";
+    std::cout << "Rendering Mode: " << name << std::endl;
+}
+
+void reportRayTracingFeature() {
+    if (currentRenderer != &rayTracer) {
+        std::cout << "Setting saved. Select ray tracing mode (3, 4 or 5) to view this effect." << std::endl;
+    }
+}
+
 void handleEvent(SDL_Event event, DrawingWindow &window) {
     if (event.type == SDL_KEYDOWN) {
-        SDL_Keycode key = event.key.keysym.sym;
+        const SDL_Keycode key = event.key.keysym.sym;
+        const SDL_Scancode scancode = event.key.keysym.scancode;
+        const bool shifted = (event.key.keysym.mod & KMOD_SHIFT) != 0;
 
-        if (key == SDLK_LEFT) {
-            moveCamera(
-                cameraOrientation * glm::vec3(-1.0f, 0.0f, 0.0f)
-            );
+        if (event.key.repeat != 0) {
+            return;
         }
-        else if (key == SDLK_RIGHT) {
-            moveCamera(
-                cameraOrientation * glm::vec3(1.0f, 0.0f, 0.0f)
-            );
-        }
-        else if (key == SDLK_UP) {
-            moveCamera(
-                cameraOrientation * glm::vec3(0.0f, 1.0f, 0.0f)
-            );
-        }
-        else if (key == SDLK_DOWN) {
-            moveCamera(
-                cameraOrientation * glm::vec3(0.0f, -1.0f, 0.0f)
-            );
-        }
-        else if (key == SDLK_EQUALS ||
-                 key == SDLK_KP_PLUS) {
-            moveCamera(
-                cameraOrientation * glm::vec3(0.0f, 0.0f, -1.0f)
-            );
-        }
-        else if (key == SDLK_MINUS ||
-                 key == SDLK_KP_MINUS) {
-            moveCamera(
-                cameraOrientation * glm::vec3(0.0f, 0.0f, 1.0f)
-            );
-        }
-        else if (event.key.keysym.scancode == SDL_SCANCODE_A) {
-            lookAtEnabled = false;
-            rotateCamera(
-                cameraRotationSpeed,
-                glm::vec3(0.0f, 1.0f, 0.0f),
-                false
-            );
-        }
-        else if (event.key.keysym.scancode == SDL_SCANCODE_D) {
-            lookAtEnabled = false;
-            rotateCamera(
-                -cameraRotationSpeed,
-                glm::vec3(0.0f, 1.0f, 0.0f),
-                false
-            );
-        }
-        else if (event.key.keysym.scancode == SDL_SCANCODE_W) {
-            lookAtEnabled = false;
-            rotateCamera(
-                cameraRotationSpeed,
-                glm::vec3(1.0f, 0.0f, 0.0f),
-                true
-            );
-        }
-        else if (event.key.keysym.scancode == SDL_SCANCODE_S) {
-            lookAtEnabled = false;
-            rotateCamera(
-                -cameraRotationSpeed,
-                glm::vec3(1.0f, 0.0f, 0.0f),
-                true
-            );
-        }
-        else if (key == SDLK_COMMA) {
-            orbitCamera(cameraRotationSpeed);
-        }
-        else if (key == SDLK_PERIOD) {
-            orbitCamera(-cameraRotationSpeed);
-        }
-        else if (key == SDLK_l) {
+
+        if (key == SDLK_l) {
             stopAnimation();
             lookAtEnabled = !lookAtEnabled;
 
@@ -233,11 +260,64 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
                 updateLookAt();
             }
         }
-        else if (key == SDLK_1) {
+        else if (scancode == SDL_SCANCODE_1 || key == SDLK_KP_1) {
             currentRenderer = &wireframe;
+            std::cout << "Rendering Mode: Wireframe" << std::endl;
         }
-        else if (key == SDLK_2) {
+        else if (scancode == SDL_SCANCODE_2 || key == SDLK_KP_2) {
             currentRenderer = &rasterisation;
+            std::cout << "Rendering Mode: Rasterisation" << std::endl;
+        }
+        else if (scancode == SDL_SCANCODE_3 || key == SDLK_KP_3) {
+            selectRayTracingMode(RayShadeMode::Flat);
+        }
+        else if (scancode == SDL_SCANCODE_4 || key == SDLK_KP_4) {
+            selectRayTracingMode(RayShadeMode::Gouraud);
+        }
+        else if (scancode == SDL_SCANCODE_5 || key == SDLK_KP_5) {
+            selectRayTracingMode(RayShadeMode::Phong);
+        }
+        else if (scancode == SDL_SCANCODE_S && !shifted) {
+            softShadows = !softShadows;
+            std::cout << "Shadows: " << (softShadows ? "Soft" : "Hard") << std::endl;
+        }
+        else if (scancode == SDL_SCANCODE_M) {
+            rayTracer.metal = !rayTracer.metal;
+            if (rayTracer.metal) {
+                rayTracer.glass = false;
+            }
+            reportRayTracingFeature();
+            std::cout << "Metal: " << (rayTracer.metal ? "ON" : "OFF") << std::endl;
+        }
+        else if (scancode == SDL_SCANCODE_F) {
+            rayTracer.depthOfField = !rayTracer.depthOfField;
+            reportRayTracingFeature();
+            std::cout << "Depth of Field: " << (rayTracer.depthOfField ? "ON" : "OFF") << std::endl;
+        }
+        else if (scancode == SDL_SCANCODE_R) {
+            rayTracer.reflections = !rayTracer.reflections;
+            reportRayTracingFeature();
+            std::cout << "Reflection: " << (rayTracer.reflections ? "ON" : "OFF") << std::endl;
+        }
+        else if (scancode == SDL_SCANCODE_G) {
+            rayTracer.glass = !rayTracer.glass;
+            if (rayTracer.glass) {
+                rayTracer.metal = false;
+            }
+            reportRayTracingFeature();
+            std::cout << "Glass: " << (rayTracer.glass ? "ON" : "OFF") << std::endl;
+        }
+        else if (scancode == SDL_SCANCODE_E) {
+            rayTracer.environment = !rayTracer.environment;
+            reportRayTracingFeature();
+            std::cout << "Environment: " << (rayTracer.environment ? "ON" : "OFF") << std::endl;
+        }
+        else if (key == SDLK_SPACE) {
+            animationEnabled = !animationEnabled;
+            if (animationEnabled) {
+                lookAtEnabled = false;
+            }
+            std::cout << "Animation: " << (animationEnabled ? "Resumed" : "Paused") << std::endl;
         }
         else if (key == SDLK_TAB) {
             savingFrames = !savingFrames;
@@ -343,6 +423,7 @@ void addSphere() {
     LoadedObject sphere = loadObject("sphere/sphere.obj");
 
     for (ModelTriangle &triangle : sphere.triangles) {
+        triangle.colour.name = "decorative_sphere";
         for (int vertex = 0; vertex < 3; ++vertex) {
             triangle.vertices[vertex] =
                 (triangle.vertices[vertex] - sphereCentre) * scale + placed;
@@ -384,8 +465,9 @@ void computeVertexNormals() {
         }
 
         for (int vertex = 0; vertex < 3; ++vertex) {
-            summedNormals[positionKey(triangle.vertices[vertex])] +=
-                triangle.normal;
+            const auto key = positionKey(triangle.vertices[vertex]);
+            auto entry = summedNormals.emplace(key, glm::vec3(0.0f));
+            entry.first->second += triangle.normal;
         }
     }
 
@@ -409,15 +491,16 @@ void computeVertexNormals() {
     }
 }
 
-void advanceDemonstrationOrbit(float seconds) {
-    const glm::mat4 rotation = glm::rotate(
-        glm::mat4(1.0f),
-        0.45f * seconds,
-        glm::vec3(0.0f, 1.0f, 0.0f)
-    );
-    const glm::vec3 offset = cameraPosition - orbitCentre;
+void placeDemonstrationCamera() {
+    const float spin = 0.32f * animationTime;
+    const float radius = 3.05f + 0.28f * std::sin(animationTime * 0.45f);
+    const float height = 0.05f + 0.5f * std::sin(animationTime * 0.33f);
 
-    cameraPosition = orbitCentre + glm::vec3(rotation * glm::vec4(offset, 1.0f));
+    cameraPosition = orbitCentre + glm::vec3(
+        std::sin(spin) * radius,
+        height,
+        std::cos(spin) * radius
+    );
     lookAtPoint(orbitCentre);
 }
 
@@ -428,12 +511,15 @@ int main(int argc, char *argv[]) {
         addLogo();
         addFloor();
         computeVertexNormals();
-        lookAtPoint(orbitCentre);
+        placeDemonstrationCamera();
     }
     catch (const std::exception &error) {
         std::cerr << error.what() << std::endl;
         return 1;
     }
+
+    std::cout << "Rendering Mode: Rasterisation" << std::endl;
+    std::cout << "Animation: Resumed" << std::endl;
 
     SDL_Event event;
     SDL_StopTextInput();
@@ -443,15 +529,10 @@ int main(int argc, char *argv[]) {
         SDL_StopTextInput();
 
         const uint32_t now = SDL_GetTicks();
-        const float seconds = std::min(
-            0.05f,
-            static_cast<float>(now - previousTick) / 1000.0f
-        );
+        const float elapsed = static_cast<float>(now - previousTick) / 1000.0f;
+        const float seconds = std::min(0.05f, elapsed);
+        const float cameraSeconds = std::min(0.1f, elapsed);
         previousTick = now;
-
-        if (animationEnabled) {
-            advanceDemonstrationOrbit(seconds);
-        }
 
         for (int eventCount = 0;
              eventCount < 64 && SDL_PollEvent(&event);
@@ -465,6 +546,11 @@ int main(int argc, char *argv[]) {
                 window.exitCleanly();
             }
             handleEvent(event, window);
+        }
+
+        if (!applyHeldCamera(cameraSeconds) && animationEnabled) {
+            animationTime += seconds;
+            placeDemonstrationCamera();
         }
 
         currentRenderer->draw(window);

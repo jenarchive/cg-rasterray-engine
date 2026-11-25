@@ -8,6 +8,7 @@
 extern glm::vec3 cameraPosition;
 extern glm::mat3 cameraOrientation;
 extern glm::vec3 lightPosition;
+extern bool softShadows;
 
 namespace {
 
@@ -192,18 +193,20 @@ uint32_t RasterisationRenderer::litColour(
     if (lightDistance > 0.0001f) {
         const glm::vec3 lightDirection = toLight / lightDistance;
         const float incidence = std::max(0.0f, glm::dot(normal, lightDirection));
+        const int sampleCount = softShadows ? 5 : 1;
         int litSamples = 0;
 
-        for (const glm::vec3 &sample : samples) {
-            const glm::vec3 toSample = sample - point;
+        for (int sample = 0; sample < sampleCount; ++sample) {
+            const glm::vec3 toSample = samples[sample] - point;
 
             if (glm::dot(normal, toSample) > 0.0f &&
-                surfaceIsLit(point, normal, triangleIndex, sample)) {
+                surfaceIsLit(point, normal, triangleIndex, samples[sample])) {
                 litSamples++;
             }
         }
 
-        const float visibility = static_cast<float>(litSamples) / 5.0f;
+        const float visibility = static_cast<float>(litSamples) /
+            static_cast<float>(sampleCount);
 
         if (visibility > 0.0f && incidence > 0.0f) {
             diffuse = std::min(

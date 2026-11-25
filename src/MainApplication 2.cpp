@@ -1,0 +1,556 @@
+#include "Renderer.h"
+#include "RedNoiseRenderer.h"
+#include "ColourSpectrumRenderer.h"
+#include "WireframeRenderer.h"
+#include "RasterisationRenderer.h"
+#include "RayTracingRenderer.h"
+#include "OBJLoader.h"
+#include <TextureMap.h>
+
+#include <array>
+#include <fstream>
+#include <map>
+#include <tuple>
+#include <vector>
+#include <iostream>
+#include <exception>
+#include <cmath>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+extern const int WIDTH = 320;
+extern const int HEIGHT = 240;
+
+std::vector<ModelTriangle> triangles;
+std::vector<std::array<glm::vec3, 3>> vertexNormals;
+std::vector<int> triangleTextureIds;
+std::vector<TextureMap> sceneTextures;
+std::vector<Colour> palette;
+
+glm::vec3 cameraPosition(0.0f, 0.0f, 4.0f);
+glm::mat3 cameraOrientation(1.0f);
+glm::vec3 lightPosition(1.7f, 2.5f, 2.5f);
+bool softShadows = true;
+
+DrawingWindow window = DrawingWindow(WIDTH, HEIGHT);
+
+RedNoiseRenderer redNoise = RedNoiseRenderer();
+ColourSpectrumRenderer colourSpectrum = ColourSpectrumRenderer();
+
+WireframeRenderer wireframe = WireframeRenderer(triangles);
+
+RasterisationRenderer rasterisation = RasterisationRenderer(
+    triangles,
+    vertexNormals,
+    triangleTextureIds,
+    sceneTextures
+);
+
+RayTracingRenderer rayTracer = RayTracingRenderer(
+    triangles,
+    vertexNormals,
+    triangleTextureIds,
+    sceneTextures
+);
+
+Renderer* currentRenderer = &rasterisation;
+
+bool savingFrames = false;
+bool lookAtEnabled = false;
+bool animationEnabled = true;
+
+glm::vec3 orbitCentre(0.35f, -0.35f, 1.05f);
+float animationTime = 0.0f;
+
+int frameCounter = 0;
+
+const float cameraMoveSpeed = 3.2f;
+const float cameraRotationSpeed = 2.0f;
+
+void lookAtPoint(const glm::vec3 &target) {
+    glm::vec3 direction = target - cameraPosition;
+
+    if (glm::length(direction) < 0.0001f) {
+        return;
+    }
+
+    glm::vec3 forward = glm::normalize(direction);
+
+    glm::vec3 worldUp(0.0f, 1.0f, 0.0f);
+
+    if (std::abs(glm::dot(forward, worldUp)) > 0.999f) {
+        worldUp = glm::vec3(0.0f, 0.0f, 1.0f);
+    }
+
+    glm::vec3 right = glm::normalize(
+        glm::cross(forward, worldUp)
+    );
+
+    glm::vec3 up = glm::normalize(
+        glm::cross(right, forward)
+    );
+
+    cameraOrientation = glm::mat3(
+        right,
+        up,
+        -forward
+    );
+}
+
+void updateLookAt() {
+    lookAtPoint(glm::vec3(0.0f, 0.0f, 0.0f));
+}
+
+void stopAnimation() {
+    animationEnabled = false;
+}
+
+void moveCamera(const glm::vec3 &direction) {
+    stopAnimation();
+    cameraPosition += direction * cameraMoveSpeed;
+
+    if (lookAtEnabled) {
+        updateLookAt();
+    }
+}
+
+void rotateCamera(float angle, const glm::vec3 &axis, bool local) {
+    stopAnimation();
+    glm::mat3 previousOrientation = cameraOrientation;
+    glm::mat4 rotation = glm::rotate(
+        glm::mat4(1.0f),
+        angle,
+        axis
+    );
+
+    if (local) {
+        cameraOrientation =
+            cameraOrientation * glm::mat3(rotation);
+    }
+    else {
+        cameraOrientation =
+            glm::mat3(rotation) * cameraOrientation;
+    }
+
+    if (local) {
+        glm::vec3 forward = -cameraOrientation[2];
+        if (std::abs(forward.y) > 0.85f) {
+            cameraOrientation = previousOrientation;
+        }
+    }
+}
+
+void orbitCamera(float angle) {
+    stopAnimation();
+    glm::mat4 rotation = glm::rotate(
+        glm::mat4(1.0f),
+        angle,
+        glm::vec3(0.0f, 1.0f, 0.0f)
+    );
+
+    cameraPosition = glm::vec3(
+        rotation * glm::vec4(cameraPosition, 1.0f)
+    );
+
+    if (lookAtEnabled) {
+        updateLookAt();
+    }
+    else {
+        cameraOrientation =
+            glm::mat3(rotation) * cameraOrientation;
+    }
+}
+
+bool applyHeldCamera(float seconds) {
+    const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+    const float distance = seconds;
+    const float angle = cameraRotationSpeed * seconds;
+    bool active = false;
+
+    if (keys[SDL_SCANCODE_LEFT]) {
+        moveCamera(cameraOrientation * glm::vec3(-distance, 0.0f, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_RIGHT]) {
+        moveCamera(cameraOrientation * glm::vec3(distance, 0.0f, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_UP]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, distance, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_DOWN]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, -distance, 0.0f));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_EQUALS] || keys[SDL_SCANCODE_KP_PLUS]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, 0.0f, -distance));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_MINUS] || keys[SDL_SCANCODE_KP_MINUS]) {
+        moveCamera(cameraOrientation * glm::vec3(0.0f, 0.0f, distance));
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_A]) {
+        lookAtEnabled = false;
+        rotateCamera(angle, glm::vec3(0.0f, 1.0f, 0.0f), false);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_D]) {
+        lookAtEnabled = false;
+        rotateCamera(-angle, glm::vec3(0.0f, 1.0f, 0.0f), false);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_W]) {
+        lookAtEnabled = false;
+        rotateCamera(angle, glm::vec3(1.0f, 0.0f, 0.0f), true);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_S] &&
+        !keys[SDL_SCANCODE_LSHIFT] &&
+        !keys[SDL_SCANCODE_RSHIFT]) {
+        lookAtEnabled = false;
+        rotateCamera(-angle, glm::vec3(1.0f, 0.0f, 0.0f), true);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_COMMA]) {
+        orbitCamera(angle);
+        active = true;
+    }
+    if (keys[SDL_SCANCODE_PERIOD]) {
+        orbitCamera(-angle);
+        active = true;
+    }
+
+    return active;
+}
+
+void pollLatchedKeys() {
+    const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+    const bool shadowChord =
+        keys[SDL_SCANCODE_S] &&
+        (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]);
+    static bool shadowWasDown = false;
+    static bool metalWasDown = false;
+    static bool focusWasDown = false;
+
+    if (shadowChord && !shadowWasDown) {
+        softShadows = !softShadows;
+    }
+    shadowWasDown = shadowChord;
+
+    if (keys[SDL_SCANCODE_M] && !metalWasDown) {
+        rayTracer.metal = !rayTracer.metal;
+        rayTracer.shadeMode = RayShadeMode::Phong;
+        currentRenderer = &rayTracer;
+    }
+    metalWasDown = keys[SDL_SCANCODE_M] != 0;
+
+    if (keys[SDL_SCANCODE_F] && !focusWasDown) {
+        rayTracer.depthOfField = !rayTracer.depthOfField;
+        rayTracer.shadeMode = RayShadeMode::Phong;
+        currentRenderer = &rayTracer;
+    }
+    focusWasDown = keys[SDL_SCANCODE_F] != 0;
+}
+
+void handleEvent(SDL_Event event, DrawingWindow &window) {
+    if (event.type == SDL_KEYDOWN) {
+        SDL_Keycode key = event.key.keysym.sym;
+
+        if (key == SDLK_l) {
+            stopAnimation();
+            lookAtEnabled = !lookAtEnabled;
+
+            if (lookAtEnabled) {
+                updateLookAt();
+            }
+        }
+        else if (key == SDLK_1) {
+            currentRenderer = &wireframe;
+        }
+        else if (key == SDLK_2) {
+            currentRenderer = &rasterisation;
+        }
+        else if (event.key.keysym.scancode == SDL_SCANCODE_3) {
+            rayTracer.shadeMode = RayShadeMode::Flat;
+            currentRenderer = &rayTracer;
+        }
+        else if (event.key.keysym.scancode == SDL_SCANCODE_4) {
+            rayTracer.shadeMode = RayShadeMode::Gouraud;
+            currentRenderer = &rayTracer;
+        }
+        else if (event.key.keysym.scancode == SDL_SCANCODE_5) {
+            rayTracer.shadeMode = RayShadeMode::Phong;
+            currentRenderer = &rayTracer;
+        }
+        else if (event.key.keysym.scancode == SDL_SCANCODE_R &&
+                 event.key.repeat == 0) {
+            rayTracer.reflections = !rayTracer.reflections;
+            rayTracer.shadeMode = RayShadeMode::Phong;
+            currentRenderer = &rayTracer;
+        }
+        else if (event.key.keysym.scancode == SDL_SCANCODE_G &&
+                 event.key.repeat == 0) {
+            rayTracer.glass = !rayTracer.glass;
+            rayTracer.shadeMode = RayShadeMode::Phong;
+            currentRenderer = &rayTracer;
+        }
+        else if (event.key.keysym.scancode == SDL_SCANCODE_E &&
+                 event.key.repeat == 0) {
+            rayTracer.environment = !rayTracer.environment;
+            rayTracer.shadeMode = RayShadeMode::Phong;
+            currentRenderer = &rayTracer;
+        }
+        else if (key == SDLK_TAB) {
+            savingFrames = !savingFrames;
+        }
+        else if (key == SDLK_RETURN) {
+            window.toggleFullscreen();
+        }
+        else if (key == SDLK_ESCAPE) {
+            window.exitCleanly();
+        }
+    }
+    else if (event.type == SDL_QUIT) {
+        window.exitCleanly();
+    }
+}
+
+void addFloor() {
+    const float floorY = -1.2f;
+    const Colour floorColour("floor", 170, 170, 170);
+    const glm::vec3 a(-1.4f, floorY, -0.5f);
+    const glm::vec3 b(-1.4f, floorY, 2.7f);
+    const glm::vec3 c(2.8f, floorY, -0.5f);
+    const glm::vec3 d(2.8f, floorY, 2.7f);
+
+    triangles.emplace_back(a, b, d, floorColour);
+    triangles.emplace_back(a, d, c, floorColour);
+    triangleTextureIds.push_back(-1);
+    triangleTextureIds.push_back(-1);
+}
+
+void appendObject(LoadedObject object) {
+    const int textureBase = static_cast<int>(sceneTextures.size());
+
+    for (const TextureMap &texture : object.textures) {
+        sceneTextures.push_back(texture);
+    }
+
+    for (ModelTriangle &triangle : object.triangles) {
+        triangles.push_back(triangle);
+    }
+
+    for (int textureId : object.textureIds) {
+        triangleTextureIds.push_back(
+            textureId < 0 ? -1 : textureId + textureBase
+        );
+    }
+}
+
+void addLogo() {
+    LoadedObject logo = loadObject("hackspace/logo.obj");
+
+    if (logo.triangles.empty()) {
+        return;
+    }
+
+    glm::vec3 minimum = logo.triangles[0].vertices[0];
+    glm::vec3 maximum = minimum;
+
+    for (const ModelTriangle &triangle : logo.triangles) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            minimum = glm::min(minimum, triangle.vertices[vertex]);
+            maximum = glm::max(maximum, triangle.vertices[vertex]);
+        }
+    }
+
+    const float scale = 0.0036f;
+    const glm::vec3 centre = (minimum + maximum) * 0.5f;
+    const glm::mat3 turn = glm::mat3(glm::rotate(
+        glm::mat4(1.0f),
+        -0.45f,
+        glm::vec3(0.0f, 1.0f, 0.0f)
+    ));
+    const glm::vec3 placed(
+        2.15f,
+        -1.2f + (maximum.y - minimum.y) * scale * 0.5f,
+        1.15f
+    );
+
+    for (ModelTriangle &triangle : logo.triangles) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            triangle.vertices[vertex] =
+                turn * ((triangle.vertices[vertex] - centre) * scale) + placed;
+        }
+
+        const glm::vec3 normal = glm::cross(
+            triangle.vertices[1] - triangle.vertices[0],
+            triangle.vertices[2] - triangle.vertices[0]
+        );
+
+        if (normal.z < 0.0f) {
+            std::swap(triangle.vertices[1], triangle.vertices[2]);
+            std::swap(triangle.texturePoints[1], triangle.texturePoints[2]);
+        }
+    }
+
+    appendObject(std::move(logo));
+}
+
+void addSphere() {
+    const float scale = 0.35f;
+    const glm::vec3 sphereCentre(0.0f, 1.5f, 1.0f);
+    const glm::vec3 placed(-0.55f, -0.85f, 1.05f);
+    LoadedObject sphere = loadObject("sphere/sphere.obj");
+
+    for (ModelTriangle &triangle : sphere.triangles) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            triangle.vertices[vertex] =
+                (triangle.vertices[vertex] - sphereCentre) * scale + placed;
+        }
+    }
+
+    appendObject(std::move(sphere));
+}
+
+void computeFaceNormals() {
+    for (ModelTriangle &triangle : triangles) {
+        const glm::vec3 edge1 = triangle.vertices[1] - triangle.vertices[0];
+        const glm::vec3 edge2 = triangle.vertices[2] - triangle.vertices[0];
+        const glm::vec3 normal = glm::cross(edge1, edge2);
+        const float length = glm::length(normal);
+
+        triangle.normal = length < 0.000001f
+            ? glm::vec3(0.0f, 1.0f, 0.0f)
+            : normal / length;
+    }
+}
+
+std::tuple<int, int, int> positionKey(const glm::vec3 &vertex) {
+    return std::make_tuple(
+        static_cast<int>(std::round(vertex.x * 1000.0f)),
+        static_cast<int>(std::round(vertex.y * 1000.0f)),
+        static_cast<int>(std::round(vertex.z * 1000.0f))
+    );
+}
+
+void computeVertexNormals() {
+    computeFaceNormals();
+
+    std::map<std::tuple<int, int, int>, glm::vec3> summedNormals;
+
+    for (const ModelTriangle &triangle : triangles) {
+        if (triangle.colour.name == "floor") {
+            continue;
+        }
+
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            summedNormals[positionKey(triangle.vertices[vertex])] +=
+                triangle.normal;
+        }
+    }
+
+    vertexNormals.resize(triangles.size());
+
+    for (size_t index = 0; index < triangles.size(); ++index) {
+        for (int vertex = 0; vertex < 3; ++vertex) {
+            if (triangles[index].colour.name == "floor") {
+                vertexNormals[index][vertex] = triangles[index].normal;
+                continue;
+            }
+
+            const glm::vec3 sum = summedNormals[
+                positionKey(triangles[index].vertices[vertex])
+            ];
+            const float length = glm::length(sum);
+            vertexNormals[index][vertex] = length < 0.000001f
+                ? triangles[index].normal
+                : sum / length;
+        }
+    }
+}
+
+void placeDemonstrationCamera() {
+    const float spin = 0.32f * animationTime;
+    const float radius = 3.05f + 0.28f * std::sin(animationTime * 0.45f);
+    const float height = 0.05f + 0.5f * std::sin(animationTime * 0.33f);
+
+    cameraPosition = orbitCentre + glm::vec3(
+        std::sin(spin) * radius,
+        height,
+        std::cos(spin) * radius
+    );
+    lookAtPoint(orbitCentre);
+}
+
+int main(int argc, char *argv[]) {
+    try {
+        appendObject(loadObject("bunny/bunny.obj"));
+        addSphere();
+        addLogo();
+        addFloor();
+        computeVertexNormals();
+        placeDemonstrationCamera();
+    }
+    catch (const std::exception &error) {
+        std::cerr << error.what() << std::endl;
+        return 1;
+    }
+
+    SDL_Event event;
+    SDL_StopTextInput();
+    uint32_t previousTick = SDL_GetTicks();
+
+    while (true) {
+        SDL_StopTextInput();
+
+        const uint32_t now = SDL_GetTicks();
+        const float elapsed = static_cast<float>(now - previousTick) / 1000.0f;
+        const float seconds = std::min(0.05f, elapsed);
+        const float cameraSeconds = std::min(0.1f, elapsed);
+        previousTick = now;
+
+        for (int eventCount = 0;
+             eventCount < 64 && SDL_PollEvent(&event);
+             ++eventCount) {
+            if (event.type == SDL_TEXTINPUT ||
+                event.type == SDL_TEXTEDITING) {
+                continue;
+            }
+            if (event.type == SDL_WINDOWEVENT &&
+                event.window.event == SDL_WINDOWEVENT_CLOSE) {
+                window.exitCleanly();
+            }
+            handleEvent(event, window);
+        }
+
+        pollLatchedKeys();
+
+        if (!applyHeldCamera(cameraSeconds) && animationEnabled) {
+            animationTime += seconds;
+            placeDemonstrationCamera();
+        }
+
+        currentRenderer->draw(window);
+        window.renderFrame();
+
+        if (savingFrames) {
+            std::string paddedCounter = std::to_string(frameCounter);
+
+            while (paddedCounter.length() < 6) {
+                paddedCounter = "0" + paddedCounter;
+            }
+
+            window.savePPM(
+                "saved-frames",
+                paddedCounter + ".ppm"
+            );
+
+            frameCounter++;
+        }
+    }
+
+    return 0;
+}
