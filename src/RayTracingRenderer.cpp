@@ -15,6 +15,23 @@ extern bool softShadows;
 
 namespace {
 
+struct MetalMaterial {
+    glm::vec3 f0;
+    float roughness;
+};
+
+const MetalMaterial *metalMaterial(const std::string &name) {
+    static const MetalMaterial chrome = {glm::vec3(0.55f, 0.56f, 0.58f), 0.025f};
+    static const MetalMaterial gold = {glm::vec3(1.0f, 0.71f, 0.29f), 0.12f};
+    static const MetalMaterial copper = {glm::vec3(0.95f, 0.64f, 0.54f), 0.22f};
+    static const MetalMaterial aluminium = {glm::vec3(0.91f, 0.92f, 0.92f), 0.35f};
+    if (name == "metal_chrome") return &chrome;
+    if (name == "metal_gold") return &gold;
+    if (name == "metal_copper") return &copper;
+    if (name == "metal_aluminium") return &aluminium;
+    return nullptr;
+}
+
 uint32_t packChannels(float red, float green, float blue) {
     int r = static_cast<int>(std::round(red * 255.0f));
     int g = static_cast<int>(std::round(green * 255.0f));
@@ -785,35 +802,67 @@ glm::vec3 RayTracingRenderer::cast(
         return reflected * fresnel + transmitted * (1.0f - fresnel) * tint;
     }
 
-    if (metal && sphere) {
+    const MetalMaterial *material = metal ? metalMaterial(triangle.colour.name) : nullptr;
+    if (material) {
         glm::vec3 normal = shadingNormal(hit, true);
         if (glm::dot(normal, direction) > 0.0f) {
             normal = -normal;
         }
+        if (glm::dot(normal, geometric) <= 0.0f) {
+            normal = geometric;
+        }
+
         glm::vec3 reflectedDirection = glm::normalize(glm::reflect(direction, normal));
         if (glm::dot(reflectedDirection, geometric) <= 0.0f) {
             reflectedDirection = glm::normalize(glm::reflect(direction, geometric));
         }
-        const glm::vec3 reflected = cast(
-            point + geometric * 0.002f,
-            reflectedDirection,
-            depth + 1,
-            hit.index
-        );
-        const glm::vec3 reflectance = glm::mix(albedo, glm::vec3(1.0f), 0.35f);
+
+        const glm::vec3 helper = std::abs(reflectedDirection.y) > 0.9f
+            ? glm::vec3(1.0f, 0.0f, 0.0f)
+            : glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::vec3 tangent = glm::normalize(glm::cross(reflectedDirection, helper));
+        const glm::vec3 bitangent = glm::cross(reflectedDirection, tangent);
+        const int sampleCount = depth == 0 && material->roughness > 0.05f ? 5 : 1;
+        glm::vec3 reflected(0.0f);
+        int validSamples = 0;
+
+        for (int sample = 0; sample < sampleCount; ++sample) {
+            glm::vec3 ray = reflectedDirection;
+            if (sample > 0) {
+                const float angle = (sample - 1) * 1.57079633f;
+                const float spread = material->roughness * 0.85f;
+                ray = glm::normalize(reflectedDirection + spread *
+                    (tangent * std::cos(angle) + bitangent * std::sin(angle)));
+            }
+            if (glm::dot(ray, geometric) <= 0.0f) {
+                continue;
+            }
+            reflected += cast(point + geometric * 0.002f, ray, depth + 1, hit.index);
+            ++validSamples;
+        }
+        reflected /= static_cast<float>(std::max(1, validSamples));
+
         const float cosine = std::max(0.0f, std::min(1.0f, glm::dot(-direction, normal)));
-        const glm::vec3 fresnel = reflectance +
-            (glm::vec3(1.0f) - reflectance) * std::pow(1.0f - cosine, 5.0f);
+        const glm::vec3 fresnel = material->f0 +
+            (glm::vec3(1.0f) - material->f0) * std::pow(1.0f - cosine, 5.0f);
+        const glm::vec3 toLight = lightPosition - point;
+        const float distance = glm::length(toLight);
         float specular = 0.0f;
-        const float diffuse = diffuseTerm(
-            point,
-            normal,
-            hit.index,
-            specular,
-            depth == 0 ? primaryShadowSamples : 1
-        );
-        return reflected * fresnel + reflectance * specular +
-            albedo * diffuse * 0.08f;
+        if (distance > 0.0001f) {
+            const glm::vec3 lightDirection = toLight / distance;
+            const float incidence = std::max(0.0f, glm::dot(normal, lightDirection));
+            if (incidence > 0.0f) {
+                const float alignment = std::max(0.0f, glm::dot(-direction,
+                    glm::reflect(-lightDirection, normal)));
+                const float exponent = 2.0f / (material->roughness * material->roughness + 0.01f);
+                const float exposed = visibility(point, normal, hit.index,
+                    depth == 0 ? primaryShadowSamples : 1);
+                specular = std::pow(alignment, exponent) * incidence * exposed *
+                    std::min(1.0f, 8.0f / (distance * distance));
+            }
+        }
+
+        return reflected * fresnel + material->f0 * specular;
     }
 
     if (reflections && triangle.colour.name == "floor") {
@@ -915,7 +964,7 @@ void RayTracingRenderer::draw(DrawingWindow &window) {
     const glm::vec3 up = cameraOrientation[1];
     const float focusDistance = std::max(
         0.5f,
-        glm::length(glm::vec3(0.35f, -0.35f, 1.05f) - cameraPosition)
+        glm::length(glm::vec3(0.35f, -0.35f, 1.25f) - cameraPosition)
     );
     const int height = static_cast<int>(window.height);
     const int width = static_cast<int>(window.width);

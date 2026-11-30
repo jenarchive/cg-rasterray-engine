@@ -61,7 +61,7 @@ bool savingFrames = false;
 bool lookAtEnabled = false;
 bool animationEnabled = true;
 
-glm::vec3 orbitCentre(0.35f, -0.35f, 1.05f);
+glm::vec3 orbitCentre(0.35f, -0.35f, 1.25f);
 float animationTime = 0.0f;
 
 int frameCounter = 0;
@@ -283,9 +283,6 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
         }
         else if (scancode == SDL_SCANCODE_M) {
             rayTracer.metal = !rayTracer.metal;
-            if (rayTracer.metal) {
-                rayTracer.glass = false;
-            }
             reportRayTracingFeature();
             std::cout << "Metal: " << (rayTracer.metal ? "ON" : "OFF") << std::endl;
         }
@@ -301,9 +298,6 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
         }
         else if (scancode == SDL_SCANCODE_G) {
             rayTracer.glass = !rayTracer.glass;
-            if (rayTracer.glass) {
-                rayTracer.metal = false;
-            }
             reportRayTracingFeature();
             std::cout << "Glass: " << (rayTracer.glass ? "ON" : "OFF") << std::endl;
         }
@@ -337,10 +331,10 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
 void addFloor() {
     const float floorY = -1.2f;
     const Colour floorColour("floor", 170, 170, 170);
-    const glm::vec3 a(-1.4f, floorY, -0.5f);
-    const glm::vec3 b(-1.4f, floorY, 2.7f);
-    const glm::vec3 c(2.8f, floorY, -0.5f);
-    const glm::vec3 d(2.8f, floorY, 2.7f);
+    const glm::vec3 a(-1.8f, floorY, -0.7f);
+    const glm::vec3 b(-1.8f, floorY, 3.0f);
+    const glm::vec3 c(3.0f, floorY, -0.7f);
+    const glm::vec3 d(3.0f, floorY, 3.0f);
 
     triangles.emplace_back(a, b, d, floorColour);
     triangles.emplace_back(a, d, c, floorColour);
@@ -433,6 +427,53 @@ void addSphere() {
     appendObject(std::move(sphere));
 }
 
+void addMetalSpheres() {
+    const LoadedObject source = loadObject("sphere/sphere.obj");
+    if (source.triangles.empty()) {
+        return;
+    }
+
+    glm::vec3 minimum = source.triangles.front().vertices[0];
+    glm::vec3 maximum = minimum;
+    for (const ModelTriangle &triangle : source.triangles) {
+        for (const glm::vec3 &vertex : triangle.vertices) {
+            minimum = glm::min(minimum, vertex);
+            maximum = glm::max(maximum, vertex);
+        }
+    }
+
+    const glm::vec3 centre = (minimum + maximum) * 0.5f;
+    const float diameter = maximum.y - minimum.y;
+    if (diameter < 0.000001f) {
+        return;
+    }
+
+    const float radius = 0.26f;
+    const float scale = 2.0f * radius / diameter;
+    const Colour materials[4] = {
+        Colour("metal_chrome", 190, 195, 200),
+        Colour("metal_gold", 220, 170, 65),
+        Colour("metal_copper", 200, 105, 70),
+        Colour("metal_aluminium", 165, 175, 185)
+    };
+
+    for (int index = 0; index < 4; ++index) {
+        LoadedObject sphere = source;
+        const glm::vec3 placed(-1.05f + 0.72f * index, -1.2f + radius, 2.25f);
+        sphere.textures.clear();
+        sphere.textureIds.assign(sphere.triangles.size(), -1);
+
+        for (ModelTriangle &triangle : sphere.triangles) {
+            triangle.colour = materials[index];
+            for (glm::vec3 &vertex : triangle.vertices) {
+                vertex = (vertex - centre) * scale + placed;
+            }
+        }
+
+        appendObject(std::move(sphere));
+    }
+}
+
 void computeFaceNormals() {
     for (ModelTriangle &triangle : triangles) {
         const glm::vec3 edge1 = triangle.vertices[1] - triangle.vertices[0];
@@ -493,7 +534,7 @@ void computeVertexNormals() {
 
 void placeDemonstrationCamera() {
     const float spin = 0.32f * animationTime;
-    const float radius = 3.05f + 0.28f * std::sin(animationTime * 0.45f);
+    const float radius = 5.0f + 0.28f * std::sin(animationTime * 0.45f);
     const float height = 0.05f + 0.5f * std::sin(animationTime * 0.33f);
 
     cameraPosition = orbitCentre + glm::vec3(
@@ -508,6 +549,7 @@ int main(int argc, char *argv[]) {
     try {
         appendObject(loadObject("bunny/bunny.obj"));
         addSphere();
+        addMetalSpheres();
         addLogo();
         addFloor();
         computeVertexNormals();
