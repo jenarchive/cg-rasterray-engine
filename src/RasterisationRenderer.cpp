@@ -1,4 +1,5 @@
 #include "RasterisationRenderer.h"
+#include "TextureSampling.h"
 
 #include <Utils.h>
 #include <algorithm>
@@ -119,7 +120,7 @@ CanvasPoint RasterisationRenderer::projectVertex(
     glm::vec3 cameraSpace = glm::transpose(cameraOrientation) * relativePosition;
 
     const float focalLength = 2.0f;
-    const float scale = 100.0f;
+    const float scale = WIDTH * 0.34f;
 
     float depth = -cameraSpace.z;
 
@@ -212,7 +213,7 @@ uint32_t RasterisationRenderer::litColour(
             diffuse = std::min(
                 1.0f,
                 ambient + incidence * visibility *
-                    (8.0f / (lightDistance * lightDistance))
+                    (5.5f / (lightDistance * lightDistance))
             );
 
             const glm::vec3 toCamera = cameraPosition - point;
@@ -223,7 +224,7 @@ uint32_t RasterisationRenderer::litColour(
                     0.0f,
                     glm::dot(glm::normalize(toCamera), reflection)
                 );
-                specular = std::pow(alignment, 48.0f) * 0.95f * visibility;
+                specular = std::pow(alignment, 64.0f) * 0.32f * visibility;
             }
         }
     }
@@ -344,29 +345,10 @@ void RasterisationRenderer::drawFilledTriangle(
                         weight2 * t2.y / p2.depth
                     ) / inverseDepth;
                     const TextureMap &texture = textures[textureId];
-                    const int texX = std::max(
-                        0,
-                        std::min(
-                            static_cast<int>(texture.width) - 1,
-                            static_cast<int>(std::round(u * (texture.width - 1)))
-                        )
-                    );
-                    const int texY = std::max(
-                        0,
-                        std::min(
-                            static_cast<int>(texture.height) - 1,
-                            static_cast<int>(std::round(
-                                (1.0f - v) * (texture.height - 1)
-                            ))
-                        )
-                    );
-                    const uint32_t texel = texture.pixels[
-                        static_cast<size_t>(texY) * texture.width +
-                        static_cast<size_t>(texX)
-                    ];
-                    albedo.red = (texel >> 16) & 255;
-                    albedo.green = (texel >> 8) & 255;
-                    albedo.blue = texel & 255;
+                    const glm::vec3 texel = bilinearTexture(texture, u, v);
+                    albedo.red = static_cast<int>(std::round(texel.x * 255.0f));
+                    albedo.green = static_cast<int>(std::round(texel.y * 255.0f));
+                    albedo.blue = static_cast<int>(std::round(texel.z * 255.0f));
                 }
 
                 window.setPixelColour(
@@ -444,4 +426,31 @@ void RasterisationRenderer::draw(DrawingWindow &window) {
             triangleIndex
         );
     }
+    const size_t width = window.width, height = window.height;
+    std::vector<uint32_t> image(width * height);
+    for (size_t y = 0; y < height; ++y)
+        for (size_t x = 0; x < width; ++x)
+            image[y * width + x] = window.getPixelColour(x, y);
+    for (size_t y = 1; y + 1 < height; ++y) {
+        for (size_t x = 1; x + 1 < width; ++x) {
+            const size_t i = y * width + x;
+            const size_t neighbours[4] = {i - 1, i + 1, i - width, i + width};
+            glm::vec3 colour = textureRGB(image[i]) * 4.0f;
+            float weight = 4.0f;
+            for (size_t j : neighbours) {
+                const float a = depthBuffer[i], b = depthBuffer[j];
+                if (std::isfinite(a) != std::isfinite(b) ||
+                    (std::isfinite(a) && std::isfinite(b) && std::abs(a - b) > 0.18f)) {
+                    colour += textureRGB(image[j]);
+                    weight += 1.0f;
+                }
+            }
+            if (weight > 4.0f) {
+                colour *= 255.0f / weight;
+                window.setPixelColour(x, y, packChannels(static_cast<int>(std::round(colour.x)),
+                    static_cast<int>(std::round(colour.y)), static_cast<int>(std::round(colour.z))));
+            }
+        }
+    }
+
 }

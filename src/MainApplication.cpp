@@ -20,13 +20,14 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-extern const int WIDTH = 320;
-extern const int HEIGHT = 240;
+extern const int WIDTH = 640;
+extern const int HEIGHT = 480;
 
 std::vector<ModelTriangle> triangles;
 std::vector<std::array<glm::vec3, 3>> vertexNormals;
 std::vector<int> triangleTextureIds;
 std::vector<TextureMap> sceneTextures;
+TextureMap environmentTexture;
 std::vector<Colour> palette;
 
 glm::vec3 cameraPosition(0.0f, 0.0f, 4.0f);
@@ -61,7 +62,7 @@ bool savingFrames = false;
 bool lookAtEnabled = false;
 bool animationEnabled = true;
 
-glm::vec3 orbitCentre(0.35f, -0.35f, 1.25f);
+glm::vec3 orbitCentre(0.40f, -0.22f, 1.35f);
 float animationTime = 0.0f;
 
 int frameCounter = 0;
@@ -448,7 +449,7 @@ void addMetalSpheres() {
         return;
     }
 
-    const float radius = 0.26f;
+    const float radius = 0.31f;
     const float scale = 2.0f * radius / diameter;
     const Colour materials[4] = {
         Colour("metal_chrome", 190, 195, 200),
@@ -459,7 +460,7 @@ void addMetalSpheres() {
 
     for (int index = 0; index < 4; ++index) {
         LoadedObject sphere = source;
-        const glm::vec3 placed(-1.05f + 0.72f * index, -1.2f + radius, 2.25f);
+        const glm::vec3 placed(-1.03f + 0.76f * index, -1.2f + radius, 2.25f);
         sphere.textures.clear();
         sphere.textureIds.assign(sphere.triangles.size(), -1);
 
@@ -534,8 +535,8 @@ void computeVertexNormals() {
 
 void placeDemonstrationCamera() {
     const float spin = 0.32f * animationTime;
-    const float radius = 5.0f + 0.28f * std::sin(animationTime * 0.45f);
-    const float height = 0.05f + 0.5f * std::sin(animationTime * 0.33f);
+    const float radius = 4.8f + 0.18f * std::sin(animationTime * 0.45f);
+    const float height = 0.65f + 0.32f * std::sin(animationTime * 0.33f);
 
     cameraPosition = orbitCentre + glm::vec3(
         std::sin(spin) * radius,
@@ -547,6 +548,7 @@ void placeDemonstrationCamera() {
 
 int main(int argc, char *argv[]) {
     try {
+        environmentTexture = TextureMap("assets/studio.ppm");
         appendObject(loadObject("bunny/bunny.obj"));
         addSphere();
         addMetalSpheres();

@@ -17,7 +17,7 @@ CanvasPoint WireframeRenderer::projectVertex(
     glm::vec3 cameraSpace = glm::transpose(cameraOrientation) * relativePosition;
 
     const float focalLength = 2.0f;
-    const float scale = 100.0f;
+    const float scale = WIDTH * 0.34f;
 
     float depth = -cameraSpace.z;
 

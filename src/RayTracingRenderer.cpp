@@ -1,4 +1,5 @@
 #include "RayTracingRenderer.h"
+#include "TextureSampling.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,8 @@ extern glm::vec3 cameraPosition;
 extern glm::mat3 cameraOrientation;
 extern glm::vec3 lightPosition;
 extern bool softShadows;
+extern TextureMap environmentTexture;
+extern glm::vec3 orbitCentre;
 
 namespace {
 
@@ -21,7 +24,7 @@ struct MetalMaterial {
 };
 
 const MetalMaterial *metalMaterial(const std::string &name) {
-    static const MetalMaterial chrome = {glm::vec3(0.55f, 0.56f, 0.58f), 0.025f};
+    static const MetalMaterial chrome = {glm::vec3(0.68f, 0.69f, 0.72f), 0.025f};
     static const MetalMaterial gold = {glm::vec3(1.0f, 0.71f, 0.29f), 0.12f};
     static const MetalMaterial copper = {glm::vec3(0.95f, 0.64f, 0.54f), 0.22f};
     static const MetalMaterial aluminium = {glm::vec3(0.91f, 0.92f, 0.92f), 0.35f};
@@ -56,39 +59,7 @@ std::vector<int> &traversalStack() {
     return stack;
 }
 
-glm::vec3 sampleMap(const TextureMap &texture, float u, float v) {
-    if (texture.pixels.empty() || texture.width == 0 || texture.height == 0) {
-        return glm::vec3(0.0f);
-    }
 
-    u = u - std::floor(u);
-    v = v - std::floor(v);
-
-    const int x = std::max(
-        0,
-        std::min(
-            static_cast<int>(texture.width) - 1,
-            static_cast<int>(u * static_cast<float>(texture.width - 1))
-        )
-    );
-    const int y = std::max(
-        0,
-        std::min(
-            static_cast<int>(texture.height) - 1,
-            static_cast<int>((1.0f - v) * static_cast<float>(texture.height - 1))
-        )
-    );
-
-    const uint32_t pixel = texture.pixels[
-        static_cast<size_t>(y) * texture.width + static_cast<size_t>(x)
-    ];
-
-    return glm::vec3(
-        static_cast<float>((pixel >> 16) & 255u) / 255.0f,
-        static_cast<float>((pixel >> 8) & 255u) / 255.0f,
-        static_cast<float>(pixel & 255u) / 255.0f
-    );
-}
 
 }
 
@@ -107,7 +78,7 @@ RayTracingRenderer::RayTracingRenderer(
     vertexNormals(vertexNormals),
     textureIds(textureIds),
     textures(textures),
-    photonCellSize(0.28f),
+    photonCellSize(0.18f),
     photonsCached(false),
     cachedGlass(false),
     primaryShadowSamples(1) {}
@@ -445,7 +416,7 @@ glm::vec3 RayTracingRenderer::surfaceAlbedo(const Hit &hit) const {
 
     const float u = weight0 * t0.x + hit.weight1 * t1.x + hit.weight2 * t2.x;
     const float v = weight0 * t0.y + hit.weight1 * t1.y + hit.weight2 * t2.y;
-    return sampleMap(textures[textureId], u, v);
+    return bilinearTexture(textures[textureId], u, v);
 }
 
 glm::vec3 RayTracingRenderer::shadingNormal(const Hit &hit, bool smooth) const {
@@ -537,7 +508,7 @@ float RayTracingRenderer::diffuseTerm(
     if (exposed > 0.0f && incidence > 0.0f) {
         diffuse = std::min(
             1.0f,
-            ambient + incidence * exposed * (8.0f / (lightDistance * lightDistance))
+            ambient + incidence * exposed * (5.5f / (lightDistance * lightDistance))
         );
 
         const glm::vec3 toCamera = cameraPosition - point;
@@ -550,7 +521,7 @@ float RayTracingRenderer::diffuseTerm(
                 0.0f,
                 glm::dot(glm::normalize(toCamera), reflection)
             );
-            specular = std::pow(alignment, 48.0f) * 0.95f * exposed;
+            specular = std::pow(alignment, 64.0f) * 0.32f * exposed;
         }
     }
 
@@ -562,23 +533,10 @@ glm::vec3 RayTracingRenderer::background(const glm::vec3 &direction) const {
         return glm::vec3(0.0f);
     }
 
-    const glm::vec3 sky = glm::mix(
-        glm::vec3(0.72f, 0.76f, 0.8f),
-        glm::vec3(0.28f, 0.48f, 0.86f),
-        direction.y * 0.5f + 0.5f
-    );
-
-    if (textures.empty()) {
-        return sky;
-    }
-
     const float pi = 3.14159265f;
     const float u = std::atan2(direction.z, direction.x) / (2.0f * pi) + 0.5f;
-    const float v = std::asin(
-        std::max(-1.0f, std::min(1.0f, direction.y))
-    ) / pi + 0.5f;
-
-    return sky * 0.35f + sampleMap(textures.front(), u, v) * 0.65f;
+    const float v = std::asin(std::max(-1.0f, std::min(1.0f, direction.y))) / pi + 0.5f;
+    return bilinearTexture(environmentTexture, u, v, true);
 }
 
 long long RayTracingRenderer::photonKey(const glm::vec3 &point) const {
@@ -616,25 +574,29 @@ glm::vec3 RayTracingRenderer::gatherPhotons(const glm::vec3 &point) const {
                     const Photon &photon = photons[photonIndex];
                     const glm::vec3 offset = photon.position - point;
 
-                    if (glm::dot(offset, offset) <= radius * radius) {
-                        flux += photon.flux;
+                    const float squaredDistance = glm::dot(offset, offset);
+                    if (squaredDistance <= radius * radius) {
+                        flux += photon.flux * (1.0f - squaredDistance / (radius * radius));
                     }
                 }
             }
         }
     }
 
-    return flux / (3.14159265f * radius * radius);
+    return flux * 2.0f / (3.14159265f * radius * radius);
 }
 
 void RayTracingRenderer::depositPhotons() {
     photons.clear();
     photonCells.clear();
 
-    const int causticCount = glass ? 700 : 0;
-    const int indirectCount = 280;
+    const int causticCount = glass ? 12000 : 0;
+    const int indirectCount = 3000;
     const int emitted = causticCount + indirectCount;
     const glm::vec3 sphereCentre(-0.55f, -0.85f, 1.05f);
+    const glm::vec3 aimAxis = glm::normalize(sphereCentre - lightPosition);
+    const glm::vec3 aimTangent = glm::normalize(glm::cross(aimAxis, glm::vec3(0.0f, 1.0f, 0.0f)));
+    const glm::vec3 aimBitangent = glm::cross(aimAxis, aimTangent);
     const float pi = 3.14159265f;
 
     auto storePhoton = [&](const glm::vec3 &position, const glm::vec3 &flux) {
@@ -649,10 +611,8 @@ void RayTracingRenderer::depositPhotons() {
         if (caustic) {
             const float angle = hashUnit(photon * 2 + 1) * 2.0f * pi;
             const float radius = std::sqrt(hashUnit(photon * 2 + 3)) * 0.42f;
-            const glm::vec3 aim = sphereCentre + glm::vec3(
-                std::cos(angle) * radius,
-                0.0f,
-                std::sin(angle) * radius
+            const glm::vec3 aim = sphereCentre + radius * (
+                std::cos(angle) * aimTangent + std::sin(angle) * aimBitangent
             );
             direction = glm::normalize(aim - lightPosition);
         }
@@ -669,10 +629,11 @@ void RayTracingRenderer::depositPhotons() {
 
         glm::vec3 origin = lightPosition;
         bool transmitted = false;
-        glm::vec3 flux(4.5f / static_cast<float>(emitted));
+        glm::vec3 flux((caustic ? 0.9f : 0.5f) /
+            static_cast<float>(caustic ? causticCount : indirectCount));
         size_t ignored = static_cast<size_t>(-1);
 
-        for (int bounce = 0; bounce < 4; ++bounce) {
+        for (int bounce = 0; bounce < 6; ++bounce) {
             Hit hit;
 
             if (!nearestTriangle(origin, direction, 100.0f, ignored, false, hit)) {
@@ -710,12 +671,12 @@ void RayTracingRenderer::depositPhotons() {
             }
 
             if (caustic && transmitted) {
-                storePhoton(point, flux * 0.2f);
+                if (triangle.colour.name == "floor") storePhoton(point, flux);
                 break;
             }
 
             if (!caustic && bounce == 1) {
-                storePhoton(point, flux * surfaceAlbedo(hit) * 35.0f);
+                if (triangle.colour.name == "floor") storePhoton(point, flux);
                 break;
             }
 
@@ -822,15 +783,16 @@ glm::vec3 RayTracingRenderer::cast(
             : glm::vec3(0.0f, 1.0f, 0.0f);
         const glm::vec3 tangent = glm::normalize(glm::cross(reflectedDirection, helper));
         const glm::vec3 bitangent = glm::cross(reflectedDirection, tangent);
-        const int sampleCount = depth == 0 && material->roughness > 0.05f ? 5 : 1;
+        const int sampleCount = depth == 0 && material->roughness > 0.05f ? 12 : 1;
         glm::vec3 reflected(0.0f);
         int validSamples = 0;
 
         for (int sample = 0; sample < sampleCount; ++sample) {
             glm::vec3 ray = reflectedDirection;
             if (sample > 0) {
-                const float angle = (sample - 1) * 1.57079633f;
-                const float spread = material->roughness * 0.85f;
+                const float angle = sample * 2.39996323f;
+                const float spread = material->roughness * 1.15f *
+                    std::sqrt(static_cast<float>(sample) / static_cast<float>(sampleCount - 1));
                 ray = glm::normalize(reflectedDirection + spread *
                     (tangent * std::cos(angle) + bitangent * std::sin(angle)));
             }
@@ -882,7 +844,8 @@ glm::vec3 RayTracingRenderer::cast(
             specular,
             depth == 0 ? primaryShadowSamples : 1
         );
-        return reflected * 0.72f + albedo * diffuse * 0.28f;
+        return reflected * 0.72f + albedo * diffuse * 0.28f +
+            (glass ? albedo * gatherPhotons(point) * 0.28f : glm::vec3(0.0f));
     }
 
     glm::vec3 normal = geometric;
@@ -912,7 +875,7 @@ glm::vec3 RayTracingRenderer::cast(
     }
 
     return albedo * diffuse + glm::vec3(specular) +
-        (glass ? albedo * gatherPhotons(point) : glm::vec3(0.0f));
+        (glass && triangle.colour.name == "floor" ? albedo * gatherPhotons(point) : glm::vec3(0.0f));
 }
 
 void RayTracingRenderer::draw(DrawingWindow &window) {
@@ -957,14 +920,14 @@ void RayTracingRenderer::draw(DrawingWindow &window) {
     window.clearPixels();
 
     const float focalLength = 2.0f;
-    const float scale = 100.0f;
-    const int samples = depthOfField ? 4 : 1;
-    const float aperture = depthOfField ? 0.42f : 0.0f;
+    const float scale = WIDTH * 0.34f;
+    const int samples = depthOfField ? 12 : 4;
+    const float aperture = depthOfField ? 0.32f : 0.0f;
     const glm::vec3 right = cameraOrientation[0];
     const glm::vec3 up = cameraOrientation[1];
     const float focusDistance = std::max(
         0.5f,
-        glm::length(glm::vec3(0.35f, -0.35f, 1.25f) - cameraPosition)
+        glm::dot(orbitCentre - cameraPosition, -cameraOrientation[2])
     );
     const int height = static_cast<int>(window.height);
     const int width = static_cast<int>(window.width);
@@ -981,18 +944,14 @@ void RayTracingRenderer::draw(DrawingWindow &window) {
         workers.emplace_back([&, yStart, yEnd]() {
             for (int y = yStart; y < yEnd; ++y) {
                 for (int x = 0; x < width; ++x) {
-                    const float cameraX =
-                        (static_cast<float>(x) + 0.5f - WIDTH / 2.0f) /
-                        (focalLength * scale);
-                    const float cameraY =
-                        -(static_cast<float>(y) + 0.5f - HEIGHT / 2.0f) /
-                        (focalLength * scale);
-                    const glm::vec3 cameraDirection = glm::normalize(
-                        glm::vec3(cameraX, cameraY, -1.0f)
-                    );
                     glm::vec3 colour(0.0f);
-
                     for (int sample = 0; sample < samples; ++sample) {
+                        const int subpixel = sample % 4;
+                        const float ox = (subpixel % 2 == 0) ? 0.25f : 0.75f;
+                        const float oy = (subpixel / 2 == 0) ? 0.25f : 0.75f;
+                        const float cameraX = (static_cast<float>(x) + ox - WIDTH / 2.0f) / (focalLength * scale);
+                        const float cameraY = -(static_cast<float>(y) + oy - HEIGHT / 2.0f) / (focalLength * scale);
+                        const glm::vec3 cameraDirection = glm::normalize(glm::vec3(cameraX, cameraY, -1.0f));
                         glm::vec3 origin = cameraPosition;
                         glm::vec3 direction = glm::normalize(
                             cameraOrientation * cameraDirection
@@ -1009,7 +968,8 @@ void RayTracingRenderer::draw(DrawingWindow &window) {
                                 right * std::cos(angle) * radius +
                                 up * std::sin(angle) * radius;
                             const glm::vec3 focus =
-                                cameraPosition + direction * focusDistance;
+                                cameraPosition + direction * (focusDistance /
+                                    std::max(0.0001f, glm::dot(direction, -cameraOrientation[2])));
                             origin += lens;
                             direction = glm::normalize(focus - origin);
                         }
