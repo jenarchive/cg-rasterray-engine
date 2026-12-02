@@ -665,7 +665,7 @@ void placeVideoFrame(float time) {
         {22, &rayTracer, RayShadeMode::Phong, true,true,false,true,true,false, overview,5.10f,1.30f,0.05f},
         {25, &rayTracer, RayShadeMode::Phong, true,false,true,false,true,false, glassTarget,3.20f,2.15f,0.18f},
         {27, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,true, overview,5.45f,0.85f,-0.08f},
-        {30, &rayTracer, RayShadeMode::Phong, true,true,true,true,true,false, finaleTarget,6.30f,0.75f,0.0f}
+        {35, &rayTracer, RayShadeMode::Phong, true,true,true,true,true,false, finaleTarget,6.30f,0.75f,0.0f}
     };
     const size_t count = sizeof(shots) / sizeof(shots[0]);
     size_t index = 0;
@@ -685,7 +685,7 @@ void placeVideoFrame(float time) {
     }
     if (index == count - 1) {
         const float finale = smoothStep((time - start) / (shot.end - start));
-        angle += 0.02f * smoothStep(finale / 0.75f);
+        angle += 0.16f * finale;
         radius -= 0.15f * smoothStep(finale / 0.75f);
     }
     cameraPosition = target + glm::vec3(std::sin(angle)*radius, height, std::cos(angle)*radius);
@@ -738,7 +738,7 @@ int renderVideo(bool preview, int first, int last) {
             std::cerr << "Frame write failed: " << folder << "/" << name.str() << std::endl;
             return 1;
         }
-        std::cout << "Saved " << frame + 1 << " / " << 30 * fps << std::endl;
+        std::cout << "Saved " << frame + 1 << " / " << 35 * fps << std::endl;
     }
     return 0;
 }
@@ -748,7 +748,7 @@ int main(int argc, char *argv[]) {
     const bool preview = option == "--preview-video";
     const bool offline = preview || option == "--render-video";
     int first = 0;
-    int last = preview ? 30 : 900;
+    int last = preview ? 35 : 1050;
     if (argc > 1) {
         try {
             if (!offline || (argc != 2 && argc != 4)) throw std::invalid_argument("arguments");
@@ -756,7 +756,7 @@ int main(int argc, char *argv[]) {
                 first = std::stoi(argv[2]);
                 last = std::stoi(argv[3]);
             }
-            if (first < 0 || last <= first || last > (preview ? 30 : 900)) throw std::invalid_argument("range");
+            if (first < 0 || last <= first || last > (preview ? 35 : 1050)) throw std::invalid_argument("range");
         } catch (const std::exception &) {
             std::cerr << "Usage: MainApplication [--preview-video|--render-video [first end-exclusive]]" << std::endl;
             return 1;
