@@ -333,6 +333,26 @@ void handleEvent(SDL_Event event, DrawingWindow &window) {
     }
 }
 
+struct AnimatedGroup {
+    size_t first, end;
+    glm::vec3 centre;
+};
+std::vector<AnimatedGroup> animatedGroups;
+std::vector<ModelTriangle> restTriangles;
+std::vector<std::array<glm::vec3, 3>> restNormals;
+
+void registerGroup(size_t first) {
+    if (first == triangles.size()) return;
+    glm::vec3 lo = triangles[first].vertices[0], hi = lo;
+    for (size_t i = first; i < triangles.size(); ++i) {
+        for (const glm::vec3 &v : triangles[i].vertices) {
+            lo = glm::min(lo, v);
+            hi = glm::max(hi, v);
+        }
+    }
+    animatedGroups.push_back(AnimatedGroup{first, triangles.size(), (lo + hi) * 0.5f});
+}
+
 void addFloor() {
     const float floorY = -1.2f;
     const Colour floorColour("floor", 170, 170, 170);
@@ -475,7 +495,9 @@ void addMetalSpheres() {
             }
         }
 
+        const size_t first = triangles.size();
         appendObject(std::move(sphere));
+        registerGroup(first);
     }
 }
 
@@ -565,7 +587,41 @@ struct VideoShot {
     float radius, height, angle;
 };
 
+void animateObjects(float time) {
+    if (animatedGroups.size() != 7) return;
+    const float pi = 3.14159265f;
+    for (size_t g = 0; g < animatedGroups.size(); ++g) {
+        const AnimatedGroup &group = animatedGroups[g];
+        float angle = 0.0f;
+        glm::vec3 shift(0.0f);
+        if (g == 0) {
+            angle = 2.0f * pi * smoothStep(time / 7.0f);
+        } else if (g == 1) {
+            const float phase = smoothStep((time - 22.0f) / 3.0f);
+            shift.x = -0.26f * std::sin(pi * phase);
+            shift.z = 0.12f * std::sin(pi * phase);
+        } else if (g >= 2 && g <= 5) {
+            const float phase = smoothStep((time - 15.0f - 0.30f * (g - 2)) / 1.7f);
+            shift.y = (0.14f + 0.055f * (g - 2)) * std::sin(pi * phase);
+        } else {
+            const float phase = smoothStep((time - 27.0f) / 2.0f);
+            shift.y = 0.18f * phase;
+            angle = 0.28f * phase;
+        }
+        const glm::mat3 rotation(glm::rotate(glm::mat4(1.0f), angle, glm::vec3(0, 1, 0)));
+        for (size_t i = group.first; i < group.end; ++i) {
+            for (int v = 0; v < 3; ++v) {
+                triangles[i].vertices[v] = group.centre + rotation * (restTriangles[i].vertices[v] - group.centre) + shift;
+                vertexNormals[i][v] = rotation * restNormals[i][v];
+            }
+            triangles[i].normal = rotation * restTriangles[i].normal;
+        }
+    }
+    rayTracer.geometryChanged();
+}
+
 void placeVideoFrame(float time) {
+    animateObjects(time);
     const glm::vec3 overview(0.48f, -0.30f, 1.45f);
     const glm::vec3 metals(0.20f, -0.68f, 2.05f);
     const glm::vec3 glassTarget(-0.43f, -0.93f, 1.05f);
@@ -603,7 +659,7 @@ void placeVideoFrame(float time) {
     if (index == count - 1) {
         const float finale = smoothStep((time - start) / (shot.end - start));
         angle += 0.22f * finale;
-        radius -= 0.15f * finale;
+        radius += 0.30f * finale;
     }
     cameraPosition = target + glm::vec3(std::sin(angle)*radius, height, std::cos(angle)*radius);
     lookAtPoint(target);
@@ -611,6 +667,12 @@ void placeVideoFrame(float time) {
     if (shot.dof) {
         orbitCentre = glm::mix(glm::vec3(0.11f, -0.89f, 2.25f), glm::vec3(0.65f, -0.15f, 1.0f),
             smoothStep((time-start)/(shot.end-start)));
+    }
+    lightPosition = glm::vec3(1.7f, 2.5f, 2.5f);
+    if (index == count - 1) {
+        const float phase = smoothStep((time - start) / (shot.end - start));
+        lightPosition.x += 0.65f * std::sin(phase * 3.14159265f);
+        lightPosition.z -= 0.35f * phase;
     }
     currentRenderer = shot.renderer;
     rayTracer.shadeMode = shot.shade;
@@ -673,12 +735,20 @@ int main(int argc, char *argv[]) {
 
     try {
         environmentTexture = TextureMap("assets/studio.ppm");
+        size_t first = triangles.size();
         appendObject(loadObject("bunny/bunny.obj"));
+        registerGroup(first);
+        first = triangles.size();
         addSphere();
+        registerGroup(first);
         addMetalSpheres();
+        first = triangles.size();
         addLogo();
+        registerGroup(first);
         addFloor();
         computeVertexNormals();
+        restTriangles = triangles;
+        restNormals = vertexNormals;
         placeDemonstrationCamera();
     }
     catch (const std::exception &error) {

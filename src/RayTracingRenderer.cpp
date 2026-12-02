@@ -54,6 +54,17 @@ float hashUnit(int value) {
     return scrambled - std::floor(scrambled);
 }
 
+glm::vec3 addPhotonLighting(const glm::vec3 &base, const glm::vec3 &contribution) {
+    const glm::vec3 positive = glm::max(contribution, glm::vec3(0.0f));
+    const float peak = std::max(base.x, std::max(base.y, base.z));
+    const float energy = std::max(positive.x, std::max(positive.y, positive.z));
+    const float luminance = glm::dot(positive, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+    const float headroom = std::max(0.0f, 0.92f - peak);
+    if (headroom <= 0.0f || energy <= 0.0f) return base;
+    const float scale = 0.65f / (1.0f + 1.8f * luminance);
+    return base + positive * std::min(scale, headroom / (headroom + energy));
+}
+
 std::vector<int> &traversalStack() {
     thread_local std::vector<int> stack;
     return stack;
@@ -78,7 +89,7 @@ RayTracingRenderer::RayTracingRenderer(
     vertexNormals(vertexNormals),
     textureIds(textureIds),
     textures(textures),
-    photonCellSize(0.13f),
+    photonCellSize(0.085f),
     photonsCached(false),
     cachedGlass(false),
     primaryShadowSamples(1) {}
@@ -177,6 +188,32 @@ void RayTracingRenderer::buildHierarchy() {
     if (!triangles.empty()) {
         buildNode(0, static_cast<int>(triangles.size()));
     }
+}
+
+void RayTracingRenderer::refitNode(int index) {
+    Node &node = nodes[index];
+    if (node.left >= 0) {
+        refitNode(node.left);
+        refitNode(node.right);
+        node.bounds.minimum = glm::min(nodes[node.left].bounds.minimum, nodes[node.right].bounds.minimum);
+        node.bounds.maximum = glm::max(nodes[node.left].bounds.maximum, nodes[node.right].bounds.maximum);
+        return;
+    }
+    glm::vec3 lo(std::numeric_limits<float>::max());
+    glm::vec3 hi(std::numeric_limits<float>::lowest());
+    for (int i = 0; i < node.count; ++i) {
+        for (const glm::vec3 &v : triangles[orderedTriangles[node.start + i]].vertices) {
+            lo = glm::min(lo, v);
+            hi = glm::max(hi, v);
+        }
+    }
+    node.bounds.minimum = lo - glm::vec3(0.001f);
+    node.bounds.maximum = hi + glm::vec3(0.001f);
+}
+
+void RayTracingRenderer::geometryChanged() {
+    if (!nodes.empty() && orderedTriangles.size() == triangles.size()) refitNode(0);
+    photonsCached = false;
 }
 
 bool RayTracingRenderer::bounded(
@@ -454,22 +491,16 @@ float RayTracingRenderer::visibility(
     size_t triangleIndex,
     int sampleCount
 ) const {
-    const glm::vec3 samples[9] = {
-        lightPosition,
-        lightPosition + glm::vec3(-0.35f, 0.0f, -0.35f),
-        lightPosition + glm::vec3(0.35f, 0.0f, 0.35f),
-        lightPosition + glm::vec3(-0.35f, 0.0f, 0.35f),
-        lightPosition + glm::vec3(0.35f, 0.0f, -0.35f),
-        lightPosition + glm::vec3(-0.35f, 0.0f, 0.0f),
-        lightPosition + glm::vec3(0.35f, 0.0f, 0.0f),
-        lightPosition + glm::vec3(0.0f, 0.0f, -0.35f),
-        lightPosition + glm::vec3(0.0f, 0.0f, 0.35f)
-    };
-    sampleCount = std::max(1, std::min(sampleCount, 9));
+    sampleCount = std::max(1, std::min(sampleCount, 16));
     int litSamples = 0;
 
     for (int sample = 0; sample < sampleCount; ++sample) {
-        const glm::vec3 toLight = samples[sample] - point;
+        const int side = 4;
+        const float u = (static_cast<float>(sample % side) + 0.5f) / side - 0.5f;
+        const float v = (static_cast<float>(sample / side) + 0.5f) / side - 0.5f;
+        const glm::vec3 lamp = sampleCount == 1 ? lightPosition :
+            lightPosition + glm::vec3(u * 0.9f, 0.0f, v * 0.9f);
+        const glm::vec3 toLight = lamp - point;
         const float distance = glm::length(toLight);
 
         if (distance < 0.0001f || glm::dot(normal, toLight) <= 0.0f) {
@@ -546,7 +577,7 @@ long long RayTracingRenderer::photonKey(const glm::vec3 &point) const {
     return x + y * 1024LL + z * 1024LL * 1024LL;
 }
 
-glm::vec3 RayTracingRenderer::gatherPhotons(const glm::vec3 &point) const {
+glm::vec3 RayTracingRenderer::gatherPhotons(const glm::vec3 &point, const glm::vec3 &normal) const {
     if (photons.empty()) {
         return glm::vec3(0.0f);
     }
@@ -575,63 +606,91 @@ glm::vec3 RayTracingRenderer::gatherPhotons(const glm::vec3 &point) const {
                     const glm::vec3 offset = photon.position - point;
 
                     const float squaredDistance = glm::dot(offset, offset);
-                    if (squaredDistance <= radius * radius) {
-                        flux += photon.flux * (1.0f - squaredDistance / (radius * radius));
+                    if (squaredDistance <= radius * radius &&
+                        glm::dot(normal, photon.normal) > 0.85f &&
+                        std::abs(glm::dot(offset, normal)) < radius * 0.15f) {
+                        const float weight = 1.0f - squaredDistance / (radius * radius);
+                        flux += photon.flux * weight * weight;
                     }
                 }
             }
         }
     }
 
-    return flux * 2.0f / (3.14159265f * radius * radius);
+    return flux * 3.0f / (3.14159265f * radius * radius);
 }
 
 void RayTracingRenderer::depositPhotons() {
     photons.clear();
     photonCells.clear();
 
-    const int causticCount = glass ? 24000 : 0;
-    const int indirectCount = 3000;
+    const int causticCount = glass ? 96000 : 0;
+    const int indirectCount = 12000;
     const int emitted = causticCount + indirectCount;
-    const glm::vec3 sphereCentre(-0.55f, -0.85f, 1.05f);
-    const glm::vec3 aimAxis = glm::normalize(sphereCentre - lightPosition);
-    const glm::vec3 aimTangent = glm::normalize(glm::cross(aimAxis, glm::vec3(0.0f, 1.0f, 0.0f)));
-    const glm::vec3 aimBitangent = glm::cross(aimAxis, aimTangent);
+    glm::vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+    bool foundSphere = false;
+    for (const ModelTriangle &triangle : triangles) {
+        if (!isDecorativeSphere(triangle)) continue;
+        foundSphere = true;
+        for (const glm::vec3 &v : triangle.vertices) {
+            lo = glm::min(lo, v);
+            hi = glm::max(hi, v);
+        }
+    }
+    if (!foundSphere) return;
+    const glm::vec3 sphereCentre = (lo + hi) * 0.5f;
     const float pi = 3.14159265f;
+    float sphereRadius = 0.0f;
+    for (const ModelTriangle &triangle : triangles) {
+        if (!isDecorativeSphere(triangle)) continue;
+        for (const glm::vec3 &v : triangle.vertices)
+            sphereRadius = std::max(sphereRadius, glm::length(v - sphereCentre));
+    }
+    const float goldenAngle = 2.39996323f;
 
-    auto storePhoton = [&](const glm::vec3 &position, const glm::vec3 &flux) {
+    auto storePhoton = [&](const glm::vec3 &position, const glm::vec3 &flux, const glm::vec3 &normal) {
         photonCells[photonKey(position)].push_back(static_cast<int>(photons.size()));
-        photons.push_back(Photon{position, flux});
+        photons.push_back(Photon{position, flux, normal});
     };
 
     for (int photon = 0; photon < emitted; ++photon) {
         glm::vec3 direction;
-        bool caustic = photon < causticCount;
+        const bool caustic = photon < causticCount;
+        const int index = caustic ? photon : photon - causticCount;
+        const int count = caustic ? causticCount : indirectCount;
+        const float u = (static_cast<float>(index) + 0.5f) / static_cast<float>(count);
+        const float angle = static_cast<float>(index) * goldenAngle;
+        glm::vec3 origin = lightPosition;
+        float solidAngle = 2.0f * pi;
 
         if (caustic) {
-            const float angle = hashUnit(photon * 2 + 1) * 2.0f * pi;
-            const float radius = std::sqrt(hashUnit(photon * 2 + 3)) * 0.42f;
-            const glm::vec3 aim = sphereCentre + radius * (
-                std::cos(angle) * aimTangent + std::sin(angle) * aimBitangent
-            );
-            direction = glm::normalize(aim - lightPosition);
-        }
-        else {
-            const float z = hashUnit(photon * 2 + 5) * 2.0f - 1.0f;
-            const float angle = hashUnit(photon * 2 + 7) * 2.0f * pi;
-            const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
-            direction = glm::normalize(glm::vec3(
-                ring * std::cos(angle),
-                -std::abs(z),
-                ring * std::sin(angle)
-            ));
+            const float sourceAngle = 2.0f * pi * hashUnit(index * 2 + 17);
+            const float sourceRadius = 0.065f * std::sqrt(hashUnit(index * 2 + 19));
+            origin += glm::vec3(sourceRadius * std::cos(sourceAngle), 0.0f,
+                sourceRadius * std::sin(sourceAngle));
+            const glm::vec3 toSphere = sphereCentre - origin;
+            const float distance = glm::length(toSphere);
+            const glm::vec3 axis = toSphere / distance;
+            const glm::vec3 helper = std::abs(axis.y) > 0.9f
+                ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::vec3 tangent = glm::normalize(glm::cross(axis, helper));
+            const glm::vec3 bitangent = glm::cross(axis, tangent);
+            const float ratio = std::min(1.0f, sphereRadius / distance);
+            const float cosLimit = std::sqrt(std::max(0.0f, 1.0f - ratio * ratio));
+            solidAngle = 2.0f * pi * (1.0f - cosLimit);
+            const float cosine = 1.0f - u * (1.0f - cosLimit);
+            const float sine = std::sqrt(std::max(0.0f, 1.0f - cosine * cosine));
+            direction = glm::normalize(axis * cosine + sine *
+                (tangent * std::cos(angle) + bitangent * std::sin(angle)));
+        } else {
+            const float ring = std::sqrt(std::max(0.0f, 1.0f - u * u));
+            direction = glm::vec3(ring * std::cos(angle), -u, ring * std::sin(angle));
         }
 
-        glm::vec3 origin = lightPosition;
         bool transmitted = false;
         bool exitedGlass = false;
-        glm::vec3 flux((caustic ? 0.9f : 0.5f) /
-            static_cast<float>(caustic ? causticCount : indirectCount));
+        int diffuseBounces = 0;
+        glm::vec3 flux(5.5f * solidAngle / static_cast<float>(count));
         size_t ignored = static_cast<size_t>(-1);
 
         for (int bounce = 0; bounce < 6; ++bounce) {
@@ -681,14 +740,16 @@ void RayTracingRenderer::depositPhotons() {
             }
 
             if (caustic) {
-                if (exitedGlass && triangle.colour.name == "floor") storePhoton(point, flux);
+                if (exitedGlass) storePhoton(point, flux, normal);
                 break;
             }
 
-            if (!caustic && bounce == 1) {
-                if (triangle.colour.name == "floor") storePhoton(point, flux);
+            if (diffuseBounces > 0) {
+                storePhoton(point, flux, normal);
                 break;
             }
+            if (transmitted) break;
+            ++diffuseBounces;
 
             const float angle = hashUnit(photon * 8 + bounce) * 2.0f * pi;
             const float lift = std::sqrt(hashUnit(photon * 8 + bounce + 4));
@@ -767,7 +828,34 @@ glm::vec3 RayTracingRenderer::cast(
         if (depth >= 5 && fresnel < 0.10f) return transmitted;
         const glm::vec3 reflected = cast(point + geometric * 0.002f,
             reflectedDirection, depth + 1, hit.index);
-        return reflected * fresnel + transmitted * (1.0f - fresnel);
+        glm::vec3 highlight(0.0f);
+        if (entering) {
+            const int lampSamples = 8;
+            for (int sample = 0; sample < lampSamples; ++sample) {
+                const float angle = static_cast<float>(sample) * 2.39996323f;
+                const float radius = 0.18f * std::sqrt(
+                    (static_cast<float>(sample) + 0.5f) / lampSamples);
+                const glm::vec3 lamp = lightPosition + glm::vec3(
+                    radius * std::cos(angle), 0.0f, radius * std::sin(angle));
+                const glm::vec3 toLight = lamp - point;
+                const float distance = glm::length(toLight);
+                if (distance <= 0.0001f) continue;
+                const glm::vec3 lightDirection = toLight / distance;
+                if (glm::dot(normal, lightDirection) <= 0.0f ||
+                    glm::dot(geometric, lightDirection) <= 0.0f) continue;
+                const float alignment = std::max(0.0f,
+                    glm::dot(reflectedDirection, lightDirection));
+                const float lobe = 0.75f * std::pow(alignment, 110.0f) +
+                    0.20f * std::pow(alignment, 18.0f);
+                if (lobe < 0.0001f || blocked(point + geometric * 0.002f,
+                    lightDirection, distance - 0.002f, hit.index)) continue;
+                highlight += glm::vec3(1.0f, 0.98f, 0.95f) * lobe *
+                    std::min(1.0f, 5.5f / (distance * distance));
+            }
+            highlight /= static_cast<float>(lampSamples);
+        }
+        const glm::vec3 base = reflected * fresnel + transmitted * (1.0f - fresnel);
+        return addPhotonLighting(base, highlight);
     }
 
     const MetalMaterial *material = metal ? metalMaterial(triangle.colour.name) : nullptr;
@@ -852,8 +940,8 @@ glm::vec3 RayTracingRenderer::cast(
             specular,
             depth == 0 ? primaryShadowSamples : 1
         );
-        return reflected * 0.72f + albedo * diffuse * 0.28f +
-            (glass ? albedo * gatherPhotons(point) * 0.28f : glm::vec3(0.0f));
+        const glm::vec3 base = reflected * 0.72f + albedo * diffuse * 0.28f;
+        return glass ? addPhotonLighting(base, albedo * gatherPhotons(point, normal) * 0.28f) : base;
     }
 
     glm::vec3 normal = geometric;
@@ -882,8 +970,8 @@ glm::vec3 RayTracingRenderer::cast(
         );
     }
 
-    return albedo * diffuse + glm::vec3(specular) +
-        (glass && triangle.colour.name == "floor" ? albedo * gatherPhotons(point) : glm::vec3(0.0f));
+    const glm::vec3 base = albedo * diffuse + glm::vec3(specular);
+    return glass ? addPhotonLighting(base, albedo * gatherPhotons(point, geometric)) : base;
 }
 
 void RayTracingRenderer::draw(DrawingWindow &window) {
@@ -891,7 +979,7 @@ void RayTracingRenderer::draw(DrawingWindow &window) {
         buildHierarchy();
     }
 
-    primaryShadowSamples = softShadows ? 9 : 1;
+    primaryShadowSamples = softShadows ? 16 : 1;
 
     if (shadeMode == RayShadeMode::Gouraud) {
         vertexDiffuse.assign(triangles.size(), std::array<float, 3>{{0.18f, 0.18f, 0.18f}});
@@ -920,16 +1008,17 @@ void RayTracingRenderer::draw(DrawingWindow &window) {
         }
     }
 
-    if (glass && (!photonsCached || cachedGlass != glass)) {
+    if (glass && (!photonsCached || cachedGlass != glass || glm::length(cachedLight - lightPosition) > 0.0001f)) {
         depositPhotons();
         photonsCached = true;
         cachedGlass = true;
+        cachedLight = lightPosition;
     }
     window.clearPixels();
 
     const float focalLength = 2.0f;
     const float scale = WIDTH * 0.34f;
-    const int samples = depthOfField ? 24 : 4;
+    const int samples = depthOfField ? 32 : 4;
     const float aperture = depthOfField ? 0.25f : 0.0f;
     const glm::vec3 right = cameraOrientation[0];
     const glm::vec3 up = cameraOrientation[1];

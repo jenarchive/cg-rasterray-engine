@@ -362,7 +362,7 @@ void RasterisationRenderer::drawFilledTriangle(
 }
 
 void RasterisationRenderer::draw(DrawingWindow &window) {
-    if (boundsMin.size() != triangles.size()) {
+    {
         boundsMin.resize(triangles.size());
         boundsMax.resize(triangles.size());
 

@@ -29,6 +29,7 @@ public:
     );
 
     void draw(DrawingWindow &window) override;
+    void geometryChanged();
 
 private:
     struct Box {
@@ -55,6 +56,7 @@ private:
     struct Photon {
         glm::vec3 position;
         glm::vec3 flux;
+        glm::vec3 normal;
     };
 
     const std::vector<ModelTriangle> &triangles;
@@ -70,12 +72,14 @@ private:
     float photonCellSize;
     bool photonsCached;
     bool cachedGlass;
+    glm::vec3 cachedLight;
     int primaryShadowSamples;
 
     bool isDecorativeSphere(const ModelTriangle &triangle) const;
     glm::vec3 centroid(size_t index) const;
     int buildNode(int start, int count);
     void buildHierarchy();
+    void refitNode(int index);
 
     bool bounded(
         const glm::vec3 &origin,
@@ -119,7 +123,7 @@ private:
 
     glm::vec3 background(const glm::vec3 &direction) const;
     long long photonKey(const glm::vec3 &point) const;
-    glm::vec3 gatherPhotons(const glm::vec3 &point) const;
+    glm::vec3 gatherPhotons(const glm::vec3 &point, const glm::vec3 &normal) const;
     void depositPhotons();
     glm::vec3 cast(
         const glm::vec3 &origin,
