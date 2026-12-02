@@ -12,11 +12,23 @@
 ![Platform](https://img.shields.io/badge/Tested%20on-macOS-lightgrey?style=flat-square)
 ![Status](https://img.shields.io/badge/Status-Completed-success?style=flat-square)
 
-![RasterRay Engine](docs/images/finale.png)
+<p>
+  <img src="./docs/images/demo.gif" alt="RasterRay Engine Cinematic Preview" width="640">
+</p>
 
 *Final cinematic composition featuring reflective metals, refractive glass, dynamic caustics and textured geometry.*
 
-**[Watch the Full Cinematic Demo — 35 seconds](./RasterRay.mp4)**
+<a id="cinematic-demo"></a>
+
+<details>
+<summary><strong>CINEMATIC DEMO</strong> · <code>35s</code></summary>
+<br>
+
+https://github.com/user-attachments/assets/baf4ad7f-06f3-473f-84ea-5139766403a0
+
+</details>
+
+*640 × 480 · 30 FPS · 1,050 rendered frames*
 
 ---
 
@@ -36,17 +48,17 @@ The project explores computer graphics algorithms, spatial data structures, opti
 
 | Rasterisation | Phong Shading |
 | :---: | :---: |
-| ![Rasterisation](docs/images/rasterisation.png) | ![Phong Shading](docs/images/phong.png) |
+| ![Rasterisation](./docs/images/rasterisation.png) | ![Phong Shading](./docs/images/phong.png) |
 | Depth-buffered triangle rendering | Per-pixel surface lighting |
 
 | Metallic Materials | Dynamic Caustics |
 | :---: | :---: |
-| ![Metallic Materials](docs/images/metals.png) | ![Caustics](docs/images/caustics.png) |
+| ![Metallic Materials](./docs/images/metals.png) | ![Caustics](./docs/images/caustics.png) |
 | Material-dependent reflections | Photon-based refractive illumination |
 
 | Depth of Field | Cinematic Finale |
 | :---: | :---: |
-| ![Depth of Field](docs/images/depth-of-field.png) | ![Final Scene](docs/images/finale.png) |
+| ![Depth of Field](./docs/images/depth-of-field.png) | ![Final Scene](./docs/images/finale.png) |
 | Finite-aperture camera simulation | Combined rendering effects |
 
 All images are extracted directly from the final rendered animation.
@@ -235,7 +247,7 @@ It combines automated camera movement, model rotation, sequential metallic spher
 
 Every frame is generated directly by the renderer and encoded using FFmpeg. No screen capture is used.
 
-**[View the Complete Animation](./RasterRay.mp4)**
+**[Watch the Complete Animation](#cinematic-demo)** · [MP4 Source File](./RasterRay.mp4)
 
 ---
 
@@ -467,5 +479,3 @@ Potential extensions include:
 - GPU-accelerated rendering
 - Automated image regression testing
 - Quantitative performance benchmarking
-
----

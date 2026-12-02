@@ -12,11 +12,23 @@
 ![Platform](https://img.shields.io/badge/Tested%20on-macOS-lightgrey?style=flat-square)
 ![Status](https://img.shields.io/badge/Status-Completed-success?style=flat-square)
 
-![RasterRay Engine](docs/images/finale.png)
+<p>
+  <img src="./docs/images/demo.gif" alt="RasterRay Engine Cinematic Preview" width="640">
+</p>
 
 *금속 반사, 유리 굴절, 동적 카우스틱 및 텍스처 매핑을 결합한 최종 렌더링 장면*
 
-**[최종 시네마틱 영상 보기 — 35초](./RasterRay.mp4)**
+<a id="cinematic-demo"></a>
+
+<details>
+<summary><strong>시네마틱 영상 재생</strong> · <code>35초</code></summary>
+<br>
+
+https://github.com/user-attachments/assets/baf4ad7f-06f3-473f-84ea-5139766403a0
+
+</details>
+
+*640 × 480 · 30 FPS · 총 1,050프레임*
 
 ---
 
@@ -36,17 +48,17 @@ OpenGL이나 Vulkan과 같은 하드웨어 가속 그래픽 API에 핵심 렌더
 
 | 래스터라이제이션 | 퐁 셰이딩 |
 | :---: | :---: |
-| ![Rasterisation](docs/images/rasterisation.png) | ![Phong Shading](docs/images/phong.png) |
+| ![Rasterisation](./docs/images/rasterisation.png) | ![Phong Shading](./docs/images/phong.png) |
 | 깊이 버퍼 기반 삼각형 렌더링 | 픽셀 단위 조명 연산 |
 
 | 금속 재질 | 동적 카우스틱 |
 | :---: | :---: |
-| ![Metallic Materials](docs/images/metals.png) | ![Caustics](docs/images/caustics.png) |
+| ![Metallic Materials](./docs/images/metals.png) | ![Caustics](./docs/images/caustics.png) |
 | 재질별 반사 특성 및 표면 거칠기 | 포톤 기반 굴절광 시뮬레이션 |
 
 | 피사계 심도 | 최종 시네마틱 장면 |
 | :---: | :---: |
-| ![Depth of Field](docs/images/depth-of-field.png) | ![Final Scene](docs/images/finale.png) |
+| ![Depth of Field](./docs/images/depth-of-field.png) | ![Final Scene](./docs/images/finale.png) |
 | 유한 조리개 기반 카메라 시뮬레이션 | 복합 렌더링 효과 |
 
 모든 이미지는 최종 렌더링 영상에서 직접 추출했습니다.
@@ -243,7 +255,7 @@ BVH Refitting을 통해 전체 계층 구조를 유지하면서 경계 볼륨을
 
 화면 녹화 방식이 아닌 렌더링 엔진에서 직접 생성한 이미지 프레임을 FFmpeg로 인코딩했습니다.
 
-**[최종 애니메이션 보기](./RasterRay.mp4)**
+**[최종 애니메이션 보기](#cinematic-demo)** · [MP4 원본 파일](./RasterRay.mp4)
 
 ---
 
@@ -475,5 +487,3 @@ macOS 환경에서 인터랙티브 렌더링, 개별 효과 프리뷰, 포톤 �
 - GPU 가속 렌더링
 - 자동 이미지 회귀 테스트
 - 정량적 성능 벤치마킹
-
----
