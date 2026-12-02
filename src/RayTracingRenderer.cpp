@@ -78,7 +78,7 @@ RayTracingRenderer::RayTracingRenderer(
     vertexNormals(vertexNormals),
     textureIds(textureIds),
     textures(textures),
-    photonCellSize(0.18f),
+    photonCellSize(0.13f),
     photonsCached(false),
     cachedGlass(false),
     primaryShadowSamples(1) {}
@@ -590,7 +590,7 @@ void RayTracingRenderer::depositPhotons() {
     photons.clear();
     photonCells.clear();
 
-    const int causticCount = glass ? 12000 : 0;
+    const int causticCount = glass ? 24000 : 0;
     const int indirectCount = 3000;
     const int emitted = causticCount + indirectCount;
     const glm::vec3 sphereCentre(-0.55f, -0.85f, 1.05f);
@@ -629,6 +629,7 @@ void RayTracingRenderer::depositPhotons() {
 
         glm::vec3 origin = lightPosition;
         bool transmitted = false;
+        bool exitedGlass = false;
         glm::vec3 flux((caustic ? 0.9f : 0.5f) /
             static_cast<float>(caustic ? causticCount : indirectCount));
         size_t ignored = static_cast<size_t>(-1);
@@ -655,23 +656,32 @@ void RayTracingRenderer::depositPhotons() {
             if (glass && isDecorativeSphere(triangle)) {
                 const bool entering = glm::dot(triangle.normal, direction) < 0.0f;
                 const float eta = entering ? 1.0f / 1.5f : 1.5f;
-                glm::vec3 bent = glm::refract(direction, normal, eta);
-
+                glm::vec3 smooth = shadingNormal(hit, true);
+                if (!entering) smooth = -smooth;
+                if (glm::dot(smooth, direction) >= 0.0f) smooth = normal;
+                glm::vec3 bent = glm::refract(direction, smooth, eta);
+                if (glm::length(bent) >= 0.001f && glm::dot(bent, normal) >= 0.0f) {
+                    smooth = normal;
+                    bent = glm::refract(direction, smooth, eta);
+                }
                 if (glm::length(bent) < 0.001f) {
-                    bent = glm::reflect(direction, normal);
+                    bent = glm::reflect(direction, smooth);
+                    if (glm::dot(bent, normal) <= 0.0f) bent = glm::reflect(direction, normal);
+                } else {
+                    const float cosine = std::max(0.0f, std::min(1.0f, glm::dot(-direction, smooth)));
+                    const float fresnel = 0.04f + 0.96f * std::pow(1.0f - cosine, 5.0f);
+                    flux *= (1.0f - fresnel);
+                    if (entering) transmitted = true;
+                    else if (transmitted) exitedGlass = true;
                 }
-                else {
-                    transmitted = true;
-                }
-
-                origin = point + bent * 0.002f;
                 direction = glm::normalize(bent);
+                origin = point + normal * (glm::dot(direction, normal) > 0.0f ? 0.002f : -0.002f);
                 ignored = hit.index;
                 continue;
             }
 
-            if (caustic && transmitted) {
-                if (triangle.colour.name == "floor") storePhoton(point, flux);
+            if (caustic) {
+                if (exitedGlass && triangle.colour.name == "floor") storePhoton(point, flux);
                 break;
             }
 
@@ -705,7 +715,7 @@ glm::vec3 RayTracingRenderer::cast(
     int depth,
     size_t ignored
 ) const {
-    if (depth > 3) {
+    if (depth > (glass ? 7 : 3)) {
         return background(direction);
     }
 
@@ -735,32 +745,29 @@ glm::vec3 RayTracingRenderer::cast(
     if (glass && sphere) {
         const bool entering = glm::dot(triangle.normal, direction) < 0.0f;
         const float eta = entering ? 1.0f / 1.5f : 1.5f;
-        const glm::vec3 reflectedDirection = glm::normalize(glm::reflect(direction, geometric));
-        const glm::vec3 reflected = cast(
-            point + geometric * 0.002f,
-            reflectedDirection,
-            depth + 1,
-            hit.index
-        );
-        glm::vec3 bent = glm::refract(direction, geometric, eta);
-
-        if (glm::length(bent) < 0.001f) {
-            return reflected;
+        glm::vec3 normal = shadingNormal(hit, true);
+        if (!entering) normal = -normal;
+        if (glm::dot(normal, direction) >= 0.0f) normal = geometric;
+        glm::vec3 bent = glm::refract(direction, normal, eta);
+        if (glm::length(bent) >= 0.001f && glm::dot(bent, geometric) >= 0.0f) {
+            normal = geometric;
+            bent = glm::refract(direction, normal, eta);
         }
-
-        const float cosTheta = std::max(0.0f, glm::dot(-direction, geometric));
-        const float reflectance0 = std::pow((1.0f - 1.5f) / (1.0f + 1.5f), 2.0f);
-        const float fresnel = reflectance0 +
-            (1.0f - reflectance0) * std::pow(1.0f - cosTheta, 5.0f);
-        const glm::vec3 tint = glm::mix(glm::vec3(1.0f), albedo, 0.22f);
-        const glm::vec3 transmitted = cast(
-            point - geometric * 0.002f,
-            glm::normalize(bent),
-            depth + 1,
-            hit.index
-        );
-
-        return reflected * fresnel + transmitted * (1.0f - fresnel) * tint;
+        glm::vec3 reflectedDirection = glm::normalize(glm::reflect(direction, normal));
+        if (glm::dot(reflectedDirection, geometric) <= 0.0f) {
+            reflectedDirection = glm::normalize(glm::reflect(direction, geometric));
+        }
+        const float cosine = std::max(0.0f, std::min(1.0f, glm::dot(-direction, normal)));
+        const float fresnel = 0.04f + 0.96f * std::pow(1.0f - cosine, 5.0f);
+        if (glm::length(bent) < 0.001f) {
+            return cast(point + geometric * 0.002f, reflectedDirection, depth + 1, hit.index);
+        }
+        const glm::vec3 transmitted = cast(point - geometric * 0.002f,
+            glm::normalize(bent), depth + 1, hit.index);
+        if (depth >= 5 && fresnel < 0.10f) return transmitted;
+        const glm::vec3 reflected = cast(point + geometric * 0.002f,
+            reflectedDirection, depth + 1, hit.index);
+        return reflected * fresnel + transmitted * (1.0f - fresnel);
     }
 
     const MetalMaterial *material = metal ? metalMaterial(triangle.colour.name) : nullptr;
@@ -799,7 +806,8 @@ glm::vec3 RayTracingRenderer::cast(
             if (glm::dot(ray, geometric) <= 0.0f) {
                 continue;
             }
-            reflected += cast(point + geometric * 0.002f, ray, depth + 1, hit.index);
+            reflected += depth >= 3 ? background(ray) :
+                cast(point + geometric * 0.002f, ray, depth + 1, hit.index);
             ++validSamples;
         }
         reflected /= static_cast<float>(std::max(1, validSamples));
@@ -827,7 +835,7 @@ glm::vec3 RayTracingRenderer::cast(
         return reflected * fresnel + material->f0 * specular;
     }
 
-    if (reflections && triangle.colour.name == "floor") {
+    if (reflections && depth < 4 && triangle.colour.name == "floor") {
         const glm::vec3 reflected = cast(
             point + geometric * 0.002f,
             glm::normalize(glm::reflect(direction, geometric)),
@@ -921,8 +929,8 @@ void RayTracingRenderer::draw(DrawingWindow &window) {
 
     const float focalLength = 2.0f;
     const float scale = WIDTH * 0.34f;
-    const int samples = depthOfField ? 12 : 4;
-    const float aperture = depthOfField ? 0.32f : 0.0f;
+    const int samples = depthOfField ? 24 : 4;
+    const float aperture = depthOfField ? 0.25f : 0.0f;
     const glm::vec3 right = cameraOrientation[0];
     const glm::vec3 up = cameraOrientation[1];
     const float focusDistance = std::max(

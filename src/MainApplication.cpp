@@ -17,6 +17,10 @@
 #include <iostream>
 #include <exception>
 #include <cmath>
+#include <string>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -546,7 +550,127 @@ void placeDemonstrationCamera() {
     lookAtPoint(orbitCentre);
 }
 
+
+float smoothStep(float value) {
+    const float t = std::max(0.0f, std::min(1.0f, value));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+struct VideoShot {
+    float end;
+    Renderer *renderer;
+    RayShadeMode shade;
+    bool soft, mirror, glass, metal, environment, dof;
+    glm::vec3 target;
+    float radius, height, angle;
+};
+
+void placeVideoFrame(float time) {
+    const glm::vec3 overview(0.48f, -0.30f, 1.45f);
+    const glm::vec3 metals(0.20f, -0.68f, 2.05f);
+    const glm::vec3 glassTarget(-0.43f, -0.93f, 1.05f);
+    const VideoShot shots[] = {
+        {2, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, overview,4.15f,0.80f,-0.20f},
+        {4, &wireframe, RayShadeMode::Flat, false,false,false,false,false,false, overview,4.15f,0.80f,-0.10f},
+        {7, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
+        {9, &rayTracer, RayShadeMode::Flat, false,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
+        {11, &rayTracer, RayShadeMode::Gouraud, false,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
+        {13, &rayTracer, RayShadeMode::Phong, false,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
+        {15, &rayTracer, RayShadeMode::Phong, true,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
+        {18, &rayTracer, RayShadeMode::Phong, true,false,false,true,false,false, metals,3.45f,0.72f,-0.08f},
+        {20, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,false, metals,3.45f,0.72f,-0.08f},
+        {22, &rayTracer, RayShadeMode::Phong, true,true,false,true,true,false, overview,4.15f,1.30f,0.05f},
+        {25, &rayTracer, RayShadeMode::Phong, true,false,true,false,true,false, glassTarget,2.30f,0.95f,-0.85f},
+        {27, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,true, overview,3.95f,0.85f,-0.08f},
+        {30, &rayTracer, RayShadeMode::Phong, true,true,true,true,true,false, overview,4.05f,1.00f,-0.15f}
+    };
+    const size_t count = sizeof(shots) / sizeof(shots[0]);
+    size_t index = 0;
+    while (index + 1 < count && time >= shots[index].end) ++index;
+    const VideoShot &shot = shots[index];
+    const VideoShot &previous = shots[index == 0 ? 0 : index - 1];
+    const float start = index == 0 ? 0.0f : previous.end;
+    const float blend = smoothStep((time - start) / (index == 10 || index == 11 ? 0.65f : 0.8f));
+    const glm::vec3 target = glm::mix(previous.target, shot.target, blend);
+    float radius = previous.radius + (shot.radius - previous.radius) * blend;
+    const float height = previous.height + (shot.height - previous.height) * blend;
+    float angle = previous.angle + (shot.angle - previous.angle) * blend;
+    if (index == 0) {
+        const float intro = smoothStep(time / 2.0f);
+        radius += 0.45f * (1.0f - intro);
+        angle -= 0.12f * (1.0f - intro);
+    }
+    if (index == count - 1) {
+        const float finale = smoothStep((time - start) / (shot.end - start));
+        angle += 0.22f * finale;
+        radius -= 0.15f * finale;
+    }
+    cameraPosition = target + glm::vec3(std::sin(angle)*radius, height, std::cos(angle)*radius);
+    lookAtPoint(target);
+    orbitCentre = target;
+    if (shot.dof) {
+        orbitCentre = glm::mix(glm::vec3(0.11f, -0.89f, 2.25f), glm::vec3(0.65f, -0.15f, 1.0f),
+            smoothStep((time-start)/(shot.end-start)));
+    }
+    currentRenderer = shot.renderer;
+    rayTracer.shadeMode = shot.shade;
+    softShadows = shot.soft;
+    rayTracer.reflections = shot.mirror;
+    rayTracer.glass = shot.glass;
+    rayTracer.metal = shot.metal;
+    rayTracer.environment = shot.environment;
+    rayTracer.depthOfField = shot.dof;
+}
+
+int renderVideo(bool preview, int first, int last) {
+    const std::string folder = preview ? "output/preview" : "output/frames";
+    const int fps = preview ? 1 : 30;
+    SDL_StopTextInput();
+    for (int frame = first; frame < last; ++frame) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT ||
+                (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) ||
+                (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE)) {
+                return 1;
+            }
+        }
+        placeVideoFrame((static_cast<float>(frame) + 0.5f) / fps);
+        currentRenderer->draw(window);
+        window.renderFrame();
+        std::ostringstream name;
+        name << std::setfill('0') << std::setw(6) << frame << ".ppm";
+        window.savePPM(folder, name.str());
+        std::ifstream check(folder + "/" + name.str(), std::ios::binary | std::ios::ate);
+        if (!check || check.tellg() < static_cast<std::streamoff>(WIDTH * HEIGHT * 3)) {
+            std::cerr << "Frame write failed: " << folder << "/" << name.str() << std::endl;
+            return 1;
+        }
+        std::cout << "Saved " << frame + 1 << " / " << 30 * fps << std::endl;
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
+    const std::string option = argc > 1 ? argv[1] : "";
+    const bool preview = option == "--preview-video";
+    const bool offline = preview || option == "--render-video";
+    int first = 0;
+    int last = preview ? 30 : 900;
+    if (argc > 1) {
+        try {
+            if (!offline || (argc != 2 && argc != 4)) throw std::invalid_argument("arguments");
+            if (argc == 4) {
+                first = std::stoi(argv[2]);
+                last = std::stoi(argv[3]);
+            }
+            if (first < 0 || last <= first || last > (preview ? 30 : 900)) throw std::invalid_argument("range");
+        } catch (const std::exception &) {
+            std::cerr << "Usage: MainApplication [--preview-video|--render-video [first end-exclusive]]" << std::endl;
+            return 1;
+        }
+    }
+
     try {
         environmentTexture = TextureMap("assets/studio.ppm");
         appendObject(loadObject("bunny/bunny.obj"));
@@ -561,6 +685,8 @@ int main(int argc, char *argv[]) {
         std::cerr << error.what() << std::endl;
         return 1;
     }
+
+    if (offline) return renderVideo(preview, first, last);
 
     std::cout << "Rendering Mode: Rasterisation" << std::endl;
     std::cout << "Animation: Resumed" << std::endl;
