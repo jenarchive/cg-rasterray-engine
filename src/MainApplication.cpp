@@ -411,7 +411,7 @@ void addLogo() {
     ));
     const glm::vec3 placed(
         0.0f,
-        2.65f,
+        2.20f,
         -0.95f
     );
 
@@ -629,8 +629,8 @@ void animateObjects(float time) {
             shift.y = (0.14f + 0.055f * (g - 2)) * std::sin(pi * phase);
         } else {
             const float phase = smoothStep((time - 27.0f) / 2.0f);
-            shift.y = -0.85f * (1.0f - phase);
-            shift.x = 2.35f * (1.0f - phase);
+            shift.y = 6.0f * (1.0f - phase);
+            shift.x = 0.0f;
             angle = -0.22f * (1.0f - phase);
         }
         const glm::mat3 rotation(glm::rotate(glm::mat4(1.0f), angle, glm::vec3(0, 1, 0)));
@@ -649,11 +649,11 @@ void placeVideoFrame(float time) {
     animateObjects(time);
     const glm::vec3 overview(0.0f, 0.38f, 0.45f);
     const glm::vec3 bunnyTarget(0.0f, -0.12f, 0.15f);
-    const glm::vec3 finaleTarget(0.0f, 0.95f, 0.45f);
+    const glm::vec3 finaleTarget(0.0f, 0.72f, 0.45f);
     const glm::vec3 metals(0.0f, -0.55f, 0.85f);
     const glm::vec3 glassTarget(0.10f, -0.40f, 1.75f);
     const VideoShot shots[] = {
-        {2, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, overview,5.10f,0.85f,-0.20f},
+        {2, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, overview,4.75f,0.85f,-0.20f},
         {4, &wireframe, RayShadeMode::Flat, false,false,false,false,false,false, overview,5.10f,0.85f,-0.10f},
         {7, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, bunnyTarget,3.85f,0.65f,0.05f},
         {9, &rayTracer, RayShadeMode::Flat, false,false,false,false,false,false, bunnyTarget,3.85f,0.65f,0.05f},
@@ -665,7 +665,7 @@ void placeVideoFrame(float time) {
         {22, &rayTracer, RayShadeMode::Phong, true,true,false,true,true,false, overview,5.10f,1.30f,0.05f},
         {25, &rayTracer, RayShadeMode::Phong, true,false,true,false,true,false, glassTarget,3.20f,2.15f,0.18f},
         {27, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,true, overview,5.45f,0.85f,-0.08f},
-        {30, &rayTracer, RayShadeMode::Phong, true,true,true,true,true,false, finaleTarget,7.40f,0.75f,0.0f}
+        {30, &rayTracer, RayShadeMode::Phong, true,true,true,true,true,false, finaleTarget,6.30f,0.75f,0.0f}
     };
     const size_t count = sizeof(shots) / sizeof(shots[0]);
     size_t index = 0;
@@ -680,13 +680,13 @@ void placeVideoFrame(float time) {
     float angle = previous.angle + (shot.angle - previous.angle) * blend;
     if (index == 0) {
         const float intro = smoothStep(time / 2.0f);
-        radius += 0.45f * (1.0f - intro);
+        radius += 0.15f * (1.0f - intro);
         angle -= 0.12f * (1.0f - intro);
     }
     if (index == count - 1) {
         const float finale = smoothStep((time - start) / (shot.end - start));
         angle += 0.02f * smoothStep(finale / 0.75f);
-        radius += 0.18f * smoothStep(finale / 0.75f);
+        radius -= 0.15f * smoothStep(finale / 0.75f);
     }
     cameraPosition = target + glm::vec3(std::sin(angle)*radius, height, std::cos(angle)*radius);
     lookAtPoint(target);
