@@ -178,7 +178,7 @@ uint32_t RasterisationRenderer::litColour(
     const Colour &colour,
     size_t triangleIndex
 ) const {
-    const float ambient = 0.18f;
+    const float ambient = 0.25f;
     const glm::vec3 samples[5] = {
         lightPosition,
         lightPosition + glm::vec3(0.35f, 0.0f, 0.0f),
@@ -213,7 +213,7 @@ uint32_t RasterisationRenderer::litColour(
             diffuse = std::min(
                 1.0f,
                 ambient + incidence * visibility *
-                    (5.5f / (lightDistance * lightDistance))
+                    (7.0f / (lightDistance * lightDistance))
             );
 
             const glm::vec3 toCamera = cameraPosition - point;
@@ -228,6 +228,18 @@ uint32_t RasterisationRenderer::litColour(
             }
         }
     }
+
+    const glm::vec3 lamps[] = {glm::vec3(-3.0f,2.0f,3.0f), glm::vec3(2.0f,3.0f,-2.5f)};
+    const float powers[] = {4.0f,5.0f};
+    for (int i=0;i<2;++i) {
+        const glm::vec3 delta=lamps[i]-point;
+        const float d=glm::length(delta);
+        if (d<0.001f) continue;
+        const float n=std::max(0.0f,glm::dot(normal,delta/d));
+        if (n>0.0f && surfaceIsLit(point,normal,triangleIndex,lamps[i]))
+            diffuse += n*powers[i]/(d*d);
+    }
+    diffuse=std::min(1.0f,diffuse);
 
     return packChannels(
         static_cast<int>(std::round(colour.red * diffuse + 255.0f * specular)),

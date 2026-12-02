@@ -66,7 +66,7 @@ bool savingFrames = false;
 bool lookAtEnabled = false;
 bool animationEnabled = true;
 
-glm::vec3 orbitCentre(0.40f, -0.22f, 1.35f);
+glm::vec3 orbitCentre(0.0f, 0.05f, 0.45f);
 float animationTime = 0.0f;
 
 int frameCounter = 0;
@@ -355,11 +355,11 @@ void registerGroup(size_t first) {
 
 void addFloor() {
     const float floorY = -1.2f;
-    const Colour floorColour("floor", 170, 170, 170);
-    const glm::vec3 a(-1.8f, floorY, -0.7f);
-    const glm::vec3 b(-1.8f, floorY, 3.0f);
-    const glm::vec3 c(3.0f, floorY, -0.7f);
-    const glm::vec3 d(3.0f, floorY, 3.0f);
+    const Colour floorColour("floor", 101, 109, 124);
+    const glm::vec3 a(-180.0f, floorY, -18.0f);
+    const glm::vec3 b(-180.0f, floorY, 18.0f);
+    const glm::vec3 c(180.0f, floorY, -18.0f);
+    const glm::vec3 d(180.0f, floorY, 18.0f);
 
     triangles.emplace_back(a, b, d, floorColour);
     triangles.emplace_back(a, d, c, floorColour);
@@ -402,17 +402,17 @@ void addLogo() {
         }
     }
 
-    const float scale = 0.0036f;
+    const float scale = 0.0038f;
     const glm::vec3 centre = (minimum + maximum) * 0.5f;
     const glm::mat3 turn = glm::mat3(glm::rotate(
         glm::mat4(1.0f),
-        -0.45f,
+        0.0f,
         glm::vec3(0.0f, 1.0f, 0.0f)
     ));
     const glm::vec3 placed(
-        2.15f,
-        -1.2f + (maximum.y - minimum.y) * scale * 0.5f,
-        1.15f
+        0.0f,
+        2.65f,
+        -0.95f
     );
 
     for (ModelTriangle &triangle : logo.triangles) {
@@ -438,7 +438,7 @@ void addLogo() {
 void addSphere() {
     const float scale = 0.35f;
     const glm::vec3 sphereCentre(0.0f, 1.5f, 1.0f);
-    const glm::vec3 placed(-0.55f, -0.85f, 1.05f);
+    const glm::vec3 placed(-0.15f, -0.85f, 1.85f);
     LoadedObject sphere = loadObject("sphere/sphere.obj");
 
     for (ModelTriangle &triangle : sphere.triangles) {
@@ -484,7 +484,9 @@ void addMetalSpheres() {
 
     for (int index = 0; index < 4; ++index) {
         LoadedObject sphere = source;
-        const glm::vec3 placed(-1.03f + 0.76f * index, -1.2f + radius, 2.25f);
+        const float xs[] = {-1.65f, -1.12f, 1.12f, 1.65f};
+        const float zs[] = {0.35f, 1.40f, 1.40f, 0.35f};
+        const glm::vec3 placed(xs[index], -1.2f + radius, zs[index]);
         sphere.textures.clear();
         sphere.textureIds.assign(sphere.triangles.size(), -1);
 
@@ -498,6 +500,26 @@ void addMetalSpheres() {
         const size_t first = triangles.size();
         appendObject(std::move(sphere));
         registerGroup(first);
+    }
+}
+
+void addPedestal() {
+    const int segments = 64;
+    const float radius = 1.02f;
+    const float bottom = -1.2f;
+    const float top = -0.98f;
+    const Colour side("pedestal", 80, 88, 102);
+    const Colour cap("pedestal", 105, 113, 127);
+    for (int i = 0; i < segments; ++i) {
+        const float a = 6.2831853f * i / segments;
+        const float b = 6.2831853f * (i + 1) / segments;
+        const glm::vec3 p(radius * std::cos(a), bottom, radius * std::sin(a));
+        const glm::vec3 q(radius * std::cos(b), bottom, radius * std::sin(b));
+        const glm::vec3 u(p.x, top, p.z), v(q.x, top, q.z);
+        triangles.emplace_back(p, u, v, side);
+        triangles.emplace_back(p, v, q, side);
+        triangles.emplace_back(glm::vec3(0, top, 0), v, u, cap);
+        triangleTextureIds.insert(triangleTextureIds.end(), 3, -1);
     }
 }
 
@@ -528,7 +550,7 @@ void computeVertexNormals() {
     std::map<std::tuple<int, int, int>, glm::vec3> summedNormals;
 
     for (const ModelTriangle &triangle : triangles) {
-        if (triangle.colour.name == "floor") {
+        if ((triangle.colour.name == "floor" || triangle.colour.name == "pedestal")) {
             continue;
         }
 
@@ -543,7 +565,7 @@ void computeVertexNormals() {
 
     for (size_t index = 0; index < triangles.size(); ++index) {
         for (int vertex = 0; vertex < 3; ++vertex) {
-            if (triangles[index].colour.name == "floor") {
+            if ((triangles[index].colour.name == "floor" || triangles[index].colour.name == "pedestal")) {
                 vertexNormals[index][vertex] = triangles[index].normal;
                 continue;
             }
@@ -598,15 +620,18 @@ void animateObjects(float time) {
             angle = 2.0f * pi * smoothStep(time / 7.0f);
         } else if (g == 1) {
             const float phase = smoothStep((time - 22.0f) / 3.0f);
-            shift.x = -0.26f * std::sin(pi * phase);
-            shift.z = 0.12f * std::sin(pi * phase);
+            shift.x = -0.42f * std::sin(pi * phase);
+            shift.z = 0.15f * std::sin(pi * phase);
+            const float lift = smoothStep((time - 21.0f) / 1.0f) * (1.0f - smoothStep((time - 25.0f) / 1.0f));
+            shift.y = 0.25f * lift;
         } else if (g >= 2 && g <= 5) {
             const float phase = smoothStep((time - 15.0f - 0.30f * (g - 2)) / 1.7f);
             shift.y = (0.14f + 0.055f * (g - 2)) * std::sin(pi * phase);
         } else {
             const float phase = smoothStep((time - 27.0f) / 2.0f);
-            shift.y = 0.18f * phase;
-            angle = 0.28f * phase;
+            shift.y = -0.85f * (1.0f - phase);
+            shift.x = 2.35f * (1.0f - phase);
+            angle = -0.22f * (1.0f - phase);
         }
         const glm::mat3 rotation(glm::rotate(glm::mat4(1.0f), angle, glm::vec3(0, 1, 0)));
         for (size_t i = group.first; i < group.end; ++i) {
@@ -622,23 +647,25 @@ void animateObjects(float time) {
 
 void placeVideoFrame(float time) {
     animateObjects(time);
-    const glm::vec3 overview(0.48f, -0.30f, 1.45f);
-    const glm::vec3 metals(0.20f, -0.68f, 2.05f);
-    const glm::vec3 glassTarget(-0.43f, -0.93f, 1.05f);
+    const glm::vec3 overview(0.0f, 0.38f, 0.45f);
+    const glm::vec3 bunnyTarget(0.0f, -0.12f, 0.15f);
+    const glm::vec3 finaleTarget(0.0f, 0.95f, 0.45f);
+    const glm::vec3 metals(0.0f, -0.55f, 0.85f);
+    const glm::vec3 glassTarget(0.10f, -0.40f, 1.75f);
     const VideoShot shots[] = {
-        {2, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, overview,4.15f,0.80f,-0.20f},
-        {4, &wireframe, RayShadeMode::Flat, false,false,false,false,false,false, overview,4.15f,0.80f,-0.10f},
-        {7, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
-        {9, &rayTracer, RayShadeMode::Flat, false,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
-        {11, &rayTracer, RayShadeMode::Gouraud, false,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
-        {13, &rayTracer, RayShadeMode::Phong, false,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
-        {15, &rayTracer, RayShadeMode::Phong, true,false,false,false,false,false, overview,4.05f,0.85f,0.05f},
-        {18, &rayTracer, RayShadeMode::Phong, true,false,false,true,false,false, metals,3.45f,0.72f,-0.08f},
-        {20, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,false, metals,3.45f,0.72f,-0.08f},
-        {22, &rayTracer, RayShadeMode::Phong, true,true,false,true,true,false, overview,4.15f,1.30f,0.05f},
-        {25, &rayTracer, RayShadeMode::Phong, true,false,true,false,true,false, glassTarget,2.30f,0.95f,-0.85f},
-        {27, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,true, overview,3.95f,0.85f,-0.08f},
-        {30, &rayTracer, RayShadeMode::Phong, true,true,true,true,true,false, overview,4.05f,1.00f,-0.15f}
+        {2, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, overview,5.10f,0.85f,-0.20f},
+        {4, &wireframe, RayShadeMode::Flat, false,false,false,false,false,false, overview,5.10f,0.85f,-0.10f},
+        {7, &rasterisation, RayShadeMode::Phong, true,false,false,false,false,false, bunnyTarget,3.85f,0.65f,0.05f},
+        {9, &rayTracer, RayShadeMode::Flat, false,false,false,false,false,false, bunnyTarget,3.85f,0.65f,0.05f},
+        {11, &rayTracer, RayShadeMode::Gouraud, false,false,false,false,false,false, bunnyTarget,3.85f,0.65f,0.05f},
+        {13, &rayTracer, RayShadeMode::Phong, false,false,false,false,false,false, bunnyTarget,3.85f,0.65f,0.05f},
+        {15, &rayTracer, RayShadeMode::Phong, true,false,false,false,false,false, bunnyTarget,3.85f,0.65f,0.05f},
+        {18, &rayTracer, RayShadeMode::Phong, true,false,false,true,false,false, metals,3.55f,0.65f,-0.08f},
+        {20, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,false, metals,3.55f,0.65f,-0.08f},
+        {22, &rayTracer, RayShadeMode::Phong, true,true,false,true,true,false, overview,5.10f,1.30f,0.05f},
+        {25, &rayTracer, RayShadeMode::Phong, true,false,true,false,true,false, glassTarget,3.20f,2.15f,0.18f},
+        {27, &rayTracer, RayShadeMode::Phong, true,false,false,true,true,true, overview,5.45f,0.85f,-0.08f},
+        {30, &rayTracer, RayShadeMode::Phong, true,true,true,true,true,false, finaleTarget,7.40f,0.75f,0.0f}
     };
     const size_t count = sizeof(shots) / sizeof(shots[0]);
     size_t index = 0;
@@ -646,7 +673,7 @@ void placeVideoFrame(float time) {
     const VideoShot &shot = shots[index];
     const VideoShot &previous = shots[index == 0 ? 0 : index - 1];
     const float start = index == 0 ? 0.0f : previous.end;
-    const float blend = smoothStep((time - start) / (index == 10 || index == 11 ? 0.65f : 0.8f));
+    const float blend = index == 10 ? 1.0f : smoothStep((time - start) / (index == 11 ? 0.65f : 0.8f));
     const glm::vec3 target = glm::mix(previous.target, shot.target, blend);
     float radius = previous.radius + (shot.radius - previous.radius) * blend;
     const float height = previous.height + (shot.height - previous.height) * blend;
@@ -658,17 +685,20 @@ void placeVideoFrame(float time) {
     }
     if (index == count - 1) {
         const float finale = smoothStep((time - start) / (shot.end - start));
-        angle += 0.22f * finale;
-        radius += 0.30f * finale;
+        angle += 0.02f * smoothStep(finale / 0.75f);
+        radius += 0.18f * smoothStep(finale / 0.75f);
     }
     cameraPosition = target + glm::vec3(std::sin(angle)*radius, height, std::cos(angle)*radius);
     lookAtPoint(target);
     orbitCentre = target;
     if (shot.dof) {
-        orbitCentre = glm::mix(glm::vec3(0.11f, -0.89f, 2.25f), glm::vec3(0.65f, -0.15f, 1.0f),
+        orbitCentre = glm::mix(glm::vec3(-0.15f, -0.85f, 1.85f), glm::vec3(0.0f, -0.2f, 0.0f),
             smoothStep((time-start)/(shot.end-start)));
     }
-    lightPosition = glm::vec3(1.7f, 2.5f, 2.5f);
+    lightPosition = glm::vec3(1.35f, 2.0f, 2.5f);
+    if (index == 10) {
+        lightPosition = glm::vec3(-1.75f, 1.05f, 1.15f);
+    }
     if (index == count - 1) {
         const float phase = smoothStep((time - start) / (shot.end - start));
         lightPosition.x += 0.65f * std::sin(phase * 3.14159265f);
@@ -736,7 +766,14 @@ int main(int argc, char *argv[]) {
     try {
         environmentTexture = TextureMap("assets/studio.ppm");
         size_t first = triangles.size();
-        appendObject(loadObject("bunny/bunny.obj"));
+        LoadedObject bunny = loadObject("bunny/bunny.obj");
+        for (ModelTriangle &triangle : bunny.triangles) {
+            triangle.colour = Colour("bunny", 232, 228, 217);
+            for (glm::vec3 &v : triangle.vertices) {
+                v = (v - glm::vec3(1.0452765f, -1.09f, 1.0388675f)) * 0.82f + glm::vec3(0, -0.98f, 0);
+            }
+        }
+        appendObject(std::move(bunny));
         registerGroup(first);
         first = triangles.size();
         addSphere();
@@ -746,6 +783,7 @@ int main(int argc, char *argv[]) {
         addLogo();
         registerGroup(first);
         addFloor();
+        addPedestal();
         computeVertexNormals();
         restTriangles = triangles;
         restNormals = vertexNormals;

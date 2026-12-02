@@ -69,6 +69,7 @@ private:
     std::vector<std::array<float, 3>> vertexDiffuse;
     std::vector<Photon> photons;
     std::unordered_map<long long, std::vector<int>> photonCells;
+    std::unordered_map<long long, std::vector<int>> indirectCells;
     float photonCellSize;
     bool photonsCached;
     bool cachedGlass;
