@@ -23,6 +23,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(GLM_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/libs/glm-0.9.7.2")
 
 find_package(SDL2 REQUIRED)
+set(THREADS_PREFER_PTHREAD_FLAG TRUE)
+find_package(Threads REQUIRED)
 
 set(sdwFiles
     libs/sdw/CanvasPoint.cpp
@@ -99,3 +101,4 @@ if (TARGET SDL2::SDL2)
 else ()
     target_link_libraries(RenderProject PRIVATE ${SDL2_LIBRARIES})
 endif ()
+target_link_libraries(RenderProject PRIVATE Threads::Threads)
